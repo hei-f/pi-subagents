@@ -9,12 +9,13 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { cleanupSessionResources, registerSessionResourceCleanup } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext, ToolCallEvent, ToolCallEventResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { CHILD_COMMAND_TOOL, createChildCommandRuntime } from "./child-commands.ts";
 import { supervisorChannelDir } from "./child-tool-plan.ts";
+import { resolveRuntimeModulePath } from "../../shared/runtime-module-path.ts";
 import { installChildFastMode, installChildFastOptOut } from "./child-fast-mode.ts";
 import { pinChildCacheRetention } from "../../shared/child-cache-retention.ts";
 import { assertChildThinkingApplied } from "../../shared/child-strict-thinking.ts";
@@ -222,6 +223,10 @@ function inheritParentProviders(modelRuntime: ModelRuntimeInstance, parentProvid
 
 const CHILD_PROMPT_RUNTIME_EXTENSION_PATH = "<inline:pi-subagents:prompt-runtime>";
 const CHILD_PROMPT_BOUNDARY_EXTENSION_PATH = "<inline:pi-subagents:prompt-boundary>";
+const ACP_WRITE_COLLECTOR_PATH = resolveRuntimeModulePath(
+	path.dirname(fileURLToPath(import.meta.url)),
+	"first-party-write-collector",
+);
 /** Same class as UNICODE_SPACES in pi-coding-agent dist/utils/paths.js, which resolvePath(..., { normalizeUnicodeSpaces: true }) replaces with a space. */
 const PI_UNICODE_SPACES = new RegExp("[\\u00A0\\u2000-\\u200A\\u202F\\u205F\\u3000]", "g");
 
@@ -233,6 +238,20 @@ function orderChildPromptHooks<T extends { extensions: Array<{ path: string }> }
 	const boundary = result.extensions.filter(({ path }) => path === CHILD_PROMPT_BOUNDARY_EXTENSION_PATH);
 	const others = result.extensions.filter(({ path }) => path !== CHILD_PROMPT_RUNTIME_EXTENSION_PATH && path !== CHILD_PROMPT_BOUNDARY_EXTENSION_PATH);
 	return { ...result, extensions: [...runtime, ...others, ...boundary] };
+}
+
+/** The optional ACP write collector registers last, so it observes every other
+ *  extension's write tool before deciding whether the built-in one is still selected. */
+function orderAcpWriteCollectorLast<T extends { extensions: Array<{ path: string; resolvedPath?: string }> }>(result: T): T {
+	const isCollector = (extension: { path: string; resolvedPath?: string }): boolean => {
+		if (extension.path === ACP_WRITE_COLLECTOR_PATH) return true;
+		if (!extension.resolvedPath) return false;
+		return path.normalize(extension.resolvedPath) === path.normalize(ACP_WRITE_COLLECTOR_PATH);
+	};
+	const collector = result.extensions.filter(isCollector);
+	if (collector.length === 0) return result;
+	const others = result.extensions.filter((extension) => !isCollector(extension));
+	return { ...result, extensions: [...others, ...collector] };
 }
 
 /** Ambient bash overrides keep their original backend and priority. */
@@ -601,7 +620,7 @@ export function createDefaultChildSessionFactory(options: DefaultChildSessionFac
 					api.registerTool(commands.wrap(pi.createBashTool(launch.cwd, { commandPrefix: settingsManager.getShellCommandPrefix(), shellPath: settingsManager.getShellPath() }) as ToolDefinition));
 					api.registerTool(commands.tool());
 				} }] : []), ...codemode, ...(builtinMcp ? [builtinMcp] : [])],
-				extensionsOverride: (result) => orderChildPromptHooks(prioritizeChildCommandRuntime(result)),
+				extensionsOverride: (result) => orderAcpWriteCollectorLast(orderChildPromptHooks(prioritizeChildCommandRuntime(result))),
 				...(launch.systemPrompt !== undefined ? { systemPrompt: launch.systemPrompt } : {}),
 				// An empty list stops Pi from filling the slot with the operator's APPEND_SYSTEM.md (#2960).
 				appendSystemPrompt: launch.appendSystemPrompt !== undefined ? [launch.appendSystemPrompt] : [],

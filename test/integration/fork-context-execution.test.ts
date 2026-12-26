@@ -307,7 +307,7 @@ describe("fork context execution wiring", { skip: !available ? "subagent executo
 		assert.equal(taskArg, "Task: ");
 		const systemIndex = args.findIndex((arg) => arg === "--system-prompt" || arg === "--append-system-prompt");
 		assert.notEqual(systemIndex, -1);
-		assert.match(args[systemIndex + 1] ?? "", /## Acceptance Contract/);
+		assert.doesNotMatch(args[systemIndex + 1] ?? "", /## Acceptance Contract|criteriaSatisfied|acceptance-report/);
 	});
 
 	it("does not manually preflight pruned fork model auth before child spawn", async () => {
@@ -1357,7 +1357,7 @@ describe("fork context execution wiring", { skip: !available ? "subagent executo
 		assert.equal(taskArg, `Task: ${task}`);
 		const systemIndex = args.findIndex((arg) => arg === "--system-prompt" || arg === "--append-system-prompt");
 		assert.notEqual(systemIndex, -1);
-		assert.match(args[systemIndex + 1] ?? "", /## Acceptance Contract/);
+		assert.doesNotMatch(args[systemIndex + 1] ?? "", /## Acceptance Contract|criteriaSatisfied|acceptance-report/);
 		const modelIndex = args.indexOf("--model");
 		assert.notEqual(modelIndex, -1);
 		assert.equal(args[modelIndex + 1], "anthropic/claude-haiku-4-5");

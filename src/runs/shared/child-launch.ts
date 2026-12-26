@@ -225,6 +225,7 @@ export function buildInProcessChildLaunch(input: BuildInProcessChildLaunchInput)
 		agentName: input.childAgentName,
 		permissionRules: input.permissionRules,
 		runtimeSnapshotHost: input.runtimeSnapshotHost,
+		excludeAcpWriteCollector: Boolean(input.machine),
 	});
 	// Foreground children load no ambient extensions, so only their required extensions' registerMcpServer() runs in them.
 	if (input.host === "parent" && input.runtimeSnapshotHost && toolPlan.builtinMcpTools?.length) {

@@ -1861,6 +1861,26 @@ if (!fs.existsSync(${JSON.stringify(holdPath)})) { console.log('{}'); } else {
 		assert.doesNotMatch(call.args.join("\n"), /## Acceptance Contract/);
 	});
 
+	it("does not inject acceptance instructions and accepts missing reports while running an explicit gate", async () => {
+		mockPi.onCall({ output: "Completed without an acceptance report" });
+		const marker = path.join(tempDir, "explicit-gate-ran.txt");
+		const result = await runSync(tempDir, [makeAgent("worker", { tools: ["read"] })], "worker", "Implement the approved file changes", {
+			runId: "fork-no-acceptance-prompt",
+			acceptance: {
+				level: "verified",
+				criteria: ["Return the requested result"],
+				verify: [{ id: "gate", command: `${process.execPath} -e "require('node:fs').writeFileSync('explicit-gate-ran.txt', 'ok')"` }],
+			},
+		});
+		const call = readCall();
+
+		assert.doesNotMatch(call.args.join("\n"), /## Acceptance Contract|criteriaSatisfied|acceptance-report|acceptanceReport/);
+		assert.equal(result.exitCode, 0, result.error);
+		assert.equal(result.acceptance?.status, "verified");
+		assert.equal(result.acceptance?.verifyRuns?.[0]?.status, "passed");
+		assert.equal(fs.readFileSync(marker, "utf-8"), "ok");
+	});
+
 	it("does not inject inferred acceptance into reviewer prompts", async () => {
 		for (const [index, task] of [
 			"Review the diff and return findings only.",

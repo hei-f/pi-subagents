@@ -306,9 +306,9 @@ describe("in-process foreground child", () => {
 		assert.match(result.error ?? "", /later provider failure/);
 		assert.equal(result.progress?.status, "failed");
 		assert.deepEqual(result.structuredOutput, { ok: true });
-		assert.deepEqual((result as SingleResult & { structuredAcceptanceReport?: unknown }).structuredAcceptanceReport, acceptanceReport);
+		assert.equal(structured.acceptanceReportPath, undefined);
+		assert.equal((result as SingleResult & { structuredAcceptanceReport?: unknown }).structuredAcceptanceReport, undefined);
 		assert.deepEqual(JSON.parse(fs.readFileSync(structured.outputPath, "utf-8")), { ok: true });
-		assert.deepEqual(JSON.parse(fs.readFileSync(structured.acceptanceReportPath!, "utf-8")), acceptanceReport);
 	});
 
 	it("preserves captured structured evidence when the run is explicitly aborted", async () => {

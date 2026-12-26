@@ -975,9 +975,9 @@ export default function() {
 		assert.equal(mockPi.callCount(), 5);
 	});
 
-	it("background outputSchema runs fail closed when required acceptanceReport is missing", { skip: !isAsyncAvailable() ? "jiti not available" : undefined }, async () => {
+	it("background outputSchema runs ignore legacy acceptanceReport requirements", { skip: !isAsyncAvailable() ? "jiti not available" : undefined }, async () => {
 		mockPi.onCall({ output: "structured", structuredOutput: { ok: true } });
-		const id = `async-schema-missing-acceptance-${Date.now().toString(36)}`;
+		const id = `async-schema-no-acceptance-report-${Date.now().toString(36)}`;
 
 		await executeAsyncSingle(id, {
 			agent: "worker",
@@ -993,9 +993,37 @@ export default function() {
 		});
 
 		const payload = JSON.parse(fs.readFileSync(await waitForAsyncResultFile(id, 10_000), "utf-8")) as AsyncResultPayload;
-		assert.equal(payload.success, false);
-		assert.match(payload.results[0]?.error ?? "", /Missing acceptanceReport/);
-		assert.equal(payload.results[0]?.acceptance?.status, "rejected");
+		assert.equal(payload.success, true);
+		assert.equal(payload.results[0]?.error, undefined);
+		assert.deepEqual(payload.results[0]?.structuredOutput, { ok: true });
+		assert.equal(payload.results[0]?.acceptance?.status, "checked");
+	});
+
+	it("background launches omit acceptance instructions and still run explicit gates without a child report", { skip: !isAsyncAvailable() ? "jiti not available" : undefined }, async () => {
+		mockPi.onCall({ output: "Completed without an acceptance report" });
+		const id = `async-no-acceptance-prompt-${Date.now().toString(36)}`;
+		const marker = path.join(tempDir, `async-gate-${id}.txt`);
+
+		await executeAsyncSingle(id, {
+			agent: "worker",
+			task: "Implement background change",
+			agentConfig: makeAgent("worker"),
+			ctx: { pi: { events: { emit() {} } }, cwd: tempDir, currentSessionId: "session-1" },
+			artifactConfig: { enabled: false, includeInput: false, includeOutput: false, includeJsonl: false, includeMetadata: false, cleanupDays: 7 },
+			shareEnabled: false,
+			sessionRoot: path.join(tempDir, "sessions"),
+			maxSubagentDepth: 2,
+			acceptance: { level: "verified", verify: [{ id: "gate", command: `${process.execPath} -e "require('node:fs').writeFileSync('async-gate-${id}.txt', 'ok')"` }] },
+		});
+
+		const payload = JSON.parse(fs.readFileSync(await waitForAsyncResultFile(id, 10_000), "utf-8")) as AsyncResultPayload;
+		const childText = [readMockPiArgs(mockPi, 0), readLastMockPiArgs(mockPi)].flat().join("\n");
+		assert.doesNotMatch(childText, /Acceptance Contract|criteriaSatisfied|acceptance-report|acceptanceReport/);
+		assert.equal(payload.success, true);
+		assert.equal(payload.results[0]?.error, undefined);
+		assert.equal(payload.results[0]?.acceptance?.status, "verified");
+		assert.equal(payload.results[0]?.acceptance?.verifyRuns?.[0]?.status, "passed");
+		assert.equal(fs.readFileSync(marker, "utf-8"), "ok");
 	});
 
 	it("background bash-enabled agents can complete without edits", { skip: !isAsyncAvailable() ? "jiti not available" : undefined }, async () => {

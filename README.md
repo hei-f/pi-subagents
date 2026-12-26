@@ -48,6 +48,8 @@ Pi is the parent session. A subagent is a focused child Pi session with its own 
 
 When you ask for a subagent, Pi starts the child, gives it the task, and brings the result back. Foreground children run as sessions inside the parent Pi process and stream in the conversation. Background children run as sessions inside a detached runner process that keeps working and can be checked later.
 
+When the root Pi was launched by an ACP adapter with its exact parent-pid startup variable in `--mode rpc`, the extension consumes that one-shot signal in the root process and passes the packaged optional `first-party-write-collector` to local child launches. The collector records bounded write evidence in the child session for the adapter's native write diff, without replacing a user-defined `write` tool and without making child startup depend on it. Collector failures (session ID, snapshot, evidence building or entry append) are isolated from the native write result and errors. Abort is rechecked before the snapshot and after the pre-write snapshot, so an aborted write is not performed and keeps Pi's original error. Shell-launched or independently started Pi processes, external runners and placed machines do not enable it, and recovery descriptors do not store the collector path.
+
 Every session without Pi's codemode declares nine small tools, plus `contact_supervisor`, and they never change during the session:
 
 | Tool | What it does |

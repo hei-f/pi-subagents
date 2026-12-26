@@ -161,95 +161,27 @@ describe("acceptance gates", () => {
 		assert.equal(verifiedLedger.verifyRuns[0]?.status, "passed");
 	});
 
-	it("current/default acceptance still rejects missing required reports", async () => {
+	it("accepts a missing child report without allowing a failure message", async () => {
 		const current = resolveEffectiveAcceptance({ agentName: "worker", task: "Implement the fix", explicit: "checked" });
 		const ledger = await evaluateAcceptance({ acceptance: current, output: "done", cwd: process.cwd() });
 
-		assert.equal(ledger.status, "rejected");
-		assert.match(acceptanceFailureMessage(ledger) ?? "", /Structured acceptance report not found/);
+		assert.equal(ledger.status, "checked");
+		assert.equal(acceptanceFailureMessage(ledger), undefined);
 	});
 
-	it("formats a standardized child prompt section", () => {
-		const resolved = resolveEffectiveAcceptance({
-			agentName: "worker",
-			task: "Implement a fix",
-			explicit: { level: "checked", criteria: ["Patch the bug"], stopRules: ["Do not stop after analysis"] },
-		});
-		const prompt = formatAcceptancePrompt(resolved);
-
-		assert.match(prompt, /## Acceptance Contract/);
-		assert.match(prompt, /Acceptance level: checked/);
-		assert.match(prompt, /Patch the bug/);
-		assert.match(prompt, /```acceptance-report/);
-		assert.match(prompt, /array fields contain strings/);
-		assert.match(prompt, /empty-string entr(?:y|ies).*\[\s*""\s*\]/i);
-		assert.match(prompt, /criteriaSatisfied\[\]\.status.*satisfied, not-satisfied, not-applicable/);
-		assert.match(prompt, /`commandsRun\[\]` entry needs a non-empty `command`, a `result` and a non-empty `summary`/);
-		assert.match(prompt, /`result` must be exactly one of: passed, failed, not-run/);
-		assert.match(prompt, /manualNotes.*optional strings.*empty string.*does not satisfy.*manual-notes/);
-		assert.match(prompt, /"reviewFindings": \[\n    "blocker:/);
-	});
-
-	it("labels declared review gates as optional when required is false", () => {
-		const optional = resolveEffectiveAcceptance({
-			agentName: "worker",
-			task: "Implement a fix",
-			explicit: { level: "checked", review: { agent: "reviewer", required: false } },
-		});
-
-		assert.match(formatAcceptancePrompt(optional), /Review gate: optional by reviewer\./);
-	});
-
-	it("omits inferred read-only prompts while preserving explicit acceptance", () => {
-		const inferred = resolveEffectiveAcceptance({
-			agentName: "reviewer",
-			acceptanceRole: "read-only",
-			task: "Review the diff and return findings only.",
-		});
-		assert.equal(inferred.level, "none");
-		assert.equal(formatAcceptancePrompt(inferred), "");
-
+	it("does not inject acceptance instructions into child prompts", () => {
+		const inferred = resolveEffectiveAcceptance({ agentName: "worker", acceptanceRole: "writer", task: "Implement the fix", mode: "single", async: true });
 		const explicit = resolveEffectiveAcceptance({
 			agentName: "reviewer",
 			acceptanceRole: "read-only",
 			task: "Review the diff and return findings only.",
-			explicit: { level: "checked", criteria: ["Return the review findings"] },
+			explicit: { level: "checked", criteria: ["Return the review findings"], review: { agent: "reviewer", required: false } },
 		});
-		assert.match(formatAcceptancePrompt(explicit), /```acceptance-report/);
-
-		const explicitCriteria = resolveEffectiveAcceptance({
-			agentName: "reviewer",
-			acceptanceRole: "read-only",
-			task: "Review the diff and return findings only.",
-			explicit: { criteria: ["Return the review findings"] },
-		});
-		assert.equal(explicitCriteria.level, "attested");
-		assert.match(formatAcceptancePrompt(explicitCriteria), /```acceptance-report/);
-	});
-
-	it("includes every required resolved criterion in report examples", () => {
-		const inferred = resolveEffectiveAcceptance({ agentName: "worker", acceptanceRole: "writer", task: "Implement the fix", mode: "single", async: true });
-		const inferredExample = formatAcceptancePrompt(inferred).match(/```acceptance-report\n([\s\S]*?)\n```/);
-		assert.ok(inferredExample?.[1]);
-		assert.deepEqual(
-			(JSON.parse(inferredExample[1]!) as { criteriaSatisfied: Array<{ id: string }> }).criteriaSatisfied.map((criterion) => criterion.id),
-			["criterion-1", "criterion-2"],
-		);
-
-		const custom = resolveEffectiveAcceptance({
-			agentName: "worker",
-			task: "Implement the fix",
-			explicit: { level: "checked", criteria: [
-				{ id: "required-check", must: "Required", severity: "required" },
-				{ id: "recommended-check", must: "Recommended", severity: "recommended" },
-			] },
-		});
-		const customExample = formatAcceptancePrompt(custom).match(/```acceptance-report\n([\s\S]*?)\n```/);
-		assert.ok(customExample?.[1]);
-		assert.deepEqual(
-			(JSON.parse(customExample[1]!) as { criteriaSatisfied: Array<{ id: string }> }).criteriaSatisfied.map((criterion) => criterion.id),
-			["required-check"],
-		);
+		for (const acceptance of [inferred, explicit]) {
+			assert.equal(formatAcceptancePrompt(acceptance), "");
+			assert.equal(formatAcceptancePrompt(acceptance, { structuredOutput: true }), "");
+			assert.equal(formatAcceptancePrompt(acceptance, { reportOptional: true }), "");
+		}
 	});
 
 	it("parses acceptance-report fences and ignores unrelated json fences", () => {
@@ -1052,7 +984,8 @@ describe("acceptance gates", () => {
 			const receipt = "Report written to the configured output file.";
 
 			const withoutFile = await evaluateAcceptance({ acceptance, output: receipt, cwd });
-			assert.equal(withoutFile.status, "rejected");
+			assert.equal(withoutFile.status, "checked");
+			assert.equal(acceptanceFailureMessage(withoutFile), undefined);
 
 			const ledger = await evaluateAcceptance({
 				acceptance,
@@ -1215,7 +1148,8 @@ describe("acceptance gates", () => {
 				fileOutput: { content: "artifact without acceptance metadata", path: reportPath, authoritative: true, durable: true },
 				cwd,
 			});
-			assert.equal(missing.status, "rejected");
+			assert.equal(missing.status, "checked");
+			assert.equal(acceptanceFailureMessage(missing), undefined);
 			assert.equal(missing.recovery, undefined);
 			const textOnlyMalformed = await evaluateAcceptance({
 				acceptance,
@@ -1482,12 +1416,10 @@ describe("acceptance gates", () => {
 		assert.match(validateAcceptanceInput({ surprise: true }).join("\n"), /acceptance\.surprise is not supported/);
 	});
 
-	it("resolves structured acceptance report capture without changing the omitted default", () => {
-		assert.equal(resolveAcceptanceReportMode(undefined), "optional");
-		assert.equal(resolveAcceptanceReportMode("checked"), "optional");
-		assert.equal(resolveAcceptanceReportMode(false), "off");
-		assert.equal(resolveAcceptanceReportMode({ report: "off" }), "off");
-		assert.equal(resolveAcceptanceReportMode({ report: "on" }), "required");
+	it("disables structured acceptance report capture for every report setting", () => {
+		for (const input of [undefined, "checked", false, { report: "off" }, { report: "on" }, { level: "verified" }]) {
+			assert.equal(resolveAcceptanceReportMode(input), "off");
+		}
 	});
 });
 

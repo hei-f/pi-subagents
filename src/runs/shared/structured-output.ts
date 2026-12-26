@@ -128,14 +128,13 @@ function rewriteLocalJsonPointerRefs(schema: unknown, pointerPrefix: string, inh
 	return rewritten;
 }
 
-export function createStructuredOutputToolParameters(schema: JsonSchemaObject, options: { acceptanceReport?: "optional" | "required" } = {}): JsonSchemaObject {
+export function createStructuredOutputToolParameters(schema: JsonSchemaObject): JsonSchemaObject {
 	return {
 		type: "object",
 		properties: {
 			value: rewriteLocalJsonPointerRefs(schema, "#/properties/value"),
-			...(options.acceptanceReport ? { acceptanceReport: { type: "object" } } : {}),
 		},
-		required: ["value", ...(options.acceptanceReport === "required" ? ["acceptanceReport"] : [])],
+		required: ["value"],
 		additionalProperties: false,
 	};
 }
@@ -292,7 +291,7 @@ function expandedErrorMessages(schema: JsonSchemaObject, value: unknown, error: 
 	return messages;
 }
 
-export function createStructuredOutputRuntime(schema: JsonSchemaObject, baseDir?: string, options: { acceptanceReport?: ResolvedAcceptanceReportMode } = {}): StructuredOutputRuntime {
+export function createStructuredOutputRuntime(schema: JsonSchemaObject, baseDir?: string, _options: { acceptanceReport?: ResolvedAcceptanceReportMode } = {}): StructuredOutputRuntime {
 	assertJsonSchemaObject(schema);
 	const rootDir = baseDir ?? os.tmpdir();
 	fs.mkdirSync(rootDir, { recursive: true });
@@ -304,9 +303,6 @@ export function createStructuredOutputRuntime(schema: JsonSchemaObject, baseDir?
 		schema,
 		schemaPath,
 		outputPath,
-		...(options.acceptanceReport && options.acceptanceReport !== "off"
-			? { acceptanceReportPath: path.join(dir, "acceptance-report.json"), acceptanceReportRequired: options.acceptanceReport === "required" }
-			: {}),
 	};
 }
 

@@ -473,6 +473,7 @@ export async function resolveSubagentLaunchContract(input: SubagentLaunchContrac
 			agentName: agent.name,
 			permissionRules,
 			runtimeSnapshotHost: input.runtimeSnapshotHost,
+			excludeAcpWriteCollector: externalRunner,
 		});
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);

@@ -25,6 +25,7 @@ import { getAgentDir } from "../../shared/utils.ts";
 import { isSubagentToolName, SUBAGENT_TOOL_NAMES } from "../../shared/tool-call.ts";
 import { loadConfig } from "../../extension/config.ts";
 import { resolveRuntimeModulePath, RUNTIME_MODULE_EXTENSIONS } from "../../shared/runtime-module-path.ts";
+import { isAcpManagedRoot } from "../../shared/acp-managed-root.ts";
 import type { PermissionRules } from "./permissions.ts";
 import { snapshotRequiredChildExtensions, type RequiredChildExtensionSnapshot } from "../../shared/required-child-extensions.ts";
 import {
@@ -38,6 +39,24 @@ import {
 const MAX_LAUNCH_RESOLVED_EXTENSION_IDS = 32;
 const RUNTIME_EXTENSION_DIR = path.dirname(fileURLToPath(import.meta.url));
 const FANOUT_CHILD_EXTENSION_DIR = path.join(RUNTIME_EXTENSION_DIR, "..", "..", "extension");
+
+/** Fixed optional collector path for local children of an ACP-managed root process. */
+export function acpManagedWriteCollectorPath(): string | undefined {
+	if (!isAcpManagedRoot()) return undefined;
+	const collectorPath = resolveRuntimeModulePath(RUNTIME_EXTENSION_DIR, "first-party-write-collector");
+	return fs.existsSync(collectorPath) ? collectorPath : undefined;
+}
+
+/** Adds the optional collector to a local launch's extension list unless the route excludes it. */
+export function withAcpManagedWriteCollector(
+	extensions: string[] | undefined,
+	excluded: boolean,
+): string[] | undefined {
+	if (excluded) return extensions;
+	const collectorPath = acpManagedWriteCollectorPath();
+	if (!collectorPath) return extensions;
+	return [...new Set([...(extensions ?? []), collectorPath])];
+}
 
 const SUBAGENT_RUNTIME_EXTENSION_PATHS = new Set([
 	path.join(RUNTIME_EXTENSION_DIR, "subagent-prompt-runtime"),
@@ -104,6 +123,8 @@ export function isFastModeAdapter(api: string): boolean {
 }
 
 export interface ResolvePiLaunchToolPlanInput {
+	/** Local machine placements and external runners do not pass local extension paths. */
+	excludeAcpWriteCollector?: boolean;
 	tools?: string[];
 	excludeTools?: string[];
 	allowNestedSubagents?: boolean;
@@ -417,12 +438,16 @@ export function resolvePiLaunchToolPlan(
 	const disableAmbientExtensions =
 		capabilityCeiling?.denyExtensions === true ||
 		input.extensions !== undefined;
+	const acpWriteCollectorPath = capabilityCeiling?.denyExtensions || input.excludeAcpWriteCollector
+		? undefined
+		: acpManagedWriteCollectorPath();
 	const configuredExtensions = capabilityCeiling?.denyExtensions
 		? []
 		: [
 				...toolExtensionPaths,
 				...(input.extensions ?? []),
 				...(input.subagentOnlyExtensions ?? []),
+				...(acpWriteCollectorPath ? [acpWriteCollectorPath] : []),
 			];
 	const ordinaryExtensionArgs = disableAmbientExtensions
 		? [...new Set([...runtimeExtensions, ...configuredExtensions])]
@@ -431,6 +456,7 @@ export function resolvePiLaunchToolPlan(
 					...runtimeExtensions,
 					...toolExtensionPaths,
 					...(input.subagentOnlyExtensions ?? []),
+					...(acpWriteCollectorPath ? [acpWriteCollectorPath] : []),
 				]),
 			];
 	// Host-required paths have final precedence and cannot be removed by agent defaults or overrides.

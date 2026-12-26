@@ -7,8 +7,7 @@ import { registerNativeSupervisorClient } from "../../intercom/native-supervisor
 import { permissionDecision } from "./permissions.ts";
 import type { SteerRequest } from "../background/control-channel.ts";
 import { RUNTIME_EXTENSION_ACK_EVENT, isRuntimeAcknowledgedExtensionId } from "./runtime-acknowledged-extensions.ts";
-import { createStructuredOutputToolParameters, MISSING_STRUCTURED_ACCEPTANCE_REPORT_ERROR, prepareStructuredOutputArguments, validateStructuredOutputValue } from "./structured-output.ts";
-import { validateAcceptanceReport } from "./acceptance.ts";
+import { createStructuredOutputToolParameters, prepareStructuredOutputArguments, validateStructuredOutputValue } from "./structured-output.ts";
 import { formatChildToolDiagnostic } from "./tool-availability.ts";
 import { shouldBlockToolForBudget, toolBudgetBlockedMessage, toolBudgetSoftNudge } from "./tool-budget.ts";
 import type { ResolvedToolBudget, SubagentState } from "../../shared/types.ts";
@@ -678,15 +677,14 @@ function registerToolBudget(pi: ExtensionAPI, budget: ResolvedToolBudget | undef
 
 function registerStructuredOutputTool(pi: ExtensionAPI, structured: NonNullable<ChildRuntimeConfig["structuredOutput"]>): void {
 	const terminalState = structured.terminalState ??= { captured: false };
-	const required = structured.acceptanceReport === "required";
-	const parameters = createStructuredOutputToolParameters(structured.schema, { acceptanceReport: structured.acceptanceReport });
+	const parameters = createStructuredOutputToolParameters(structured.schema);
 	const registerTool = pi.registerTool as (tool: {
 		name: string;
 		label: string;
 		description: string;
 		parameters: unknown;
 		prepareArguments: (args: unknown) => unknown;
-		execute: (_id: string, params: { value: unknown; acceptanceReport?: unknown }) => Promise<unknown>;
+		execute: (_id: string, params: { value: unknown }) => Promise<unknown>;
 	}) => void;
 	registerTool({
 		name: "structured_output",
@@ -695,21 +693,12 @@ function registerStructuredOutputTool(pi: ExtensionAPI, structured: NonNullable<
 		description: "Submit the required final structured output for this subagent step. This terminates the step.",
 		parameters,
 		prepareArguments: (args: unknown) => prepareStructuredOutputArguments(structured.schema, args),
-		async execute(_id: string, params: { value: unknown; acceptanceReport?: unknown }) {
+		async execute(_id: string, params: { value: unknown }) {
 			const validation = validateStructuredOutputValue(structured.schema, params.value);
 			if (validation.status === "invalid") {
 				throw new Error(`Structured output validation failed: ${validation.message}`);
 			}
-			if (required && params.acceptanceReport === undefined) {
-				throw new Error(MISSING_STRUCTURED_ACCEPTANCE_REPORT_ERROR);
-			}
-			if (required && params.acceptanceReport !== undefined) {
-				const acceptanceValidation = validateAcceptanceReport(params.acceptanceReport, "acceptanceReport");
-				if (!acceptanceValidation.report) {
-					throw new Error(`Invalid structured output acceptance report: ${acceptanceValidation.errors.join("; ")}`);
-				}
-			}
-			structured.capture(params.value, structured.acceptanceReport ? params.acceptanceReport : undefined);
+			structured.capture(params.value, undefined);
 			terminalState.captured = true;
 			return {
 				content: [{ type: "text", text: "Structured output captured." }],

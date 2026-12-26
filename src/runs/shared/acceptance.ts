@@ -157,12 +157,8 @@ export function normalizeAcceptanceInput(input: unknown): AcceptanceConfig {
 
 export type ResolvedAcceptanceReportMode = "off" | "optional" | "required";
 
-export function resolveAcceptanceReportMode(input: unknown): ResolvedAcceptanceReportMode {
-	const normalized = normalizeAcceptanceValue(input);
-	if (normalized.error) throw new Error(normalized.error);
-	const value = normalized.value;
-	const report = value && typeof value === "object" && !Array.isArray(value) ? (value as AcceptanceConfig).report : undefined;
-	return value === false || report === "off" ? "off" : report === "on" ? "required" : "optional";
+export function resolveAcceptanceReportMode(_input: unknown): ResolvedAcceptanceReportMode {
+	return "off";
 }
 
 type GateAcceptanceNormalizationResult =
@@ -529,72 +525,14 @@ export function resolveEffectiveAcceptance(input: {
 	};
 }
 
-function acceptanceRequiresChildReport(acceptance: ResolvedAcceptanceConfig): boolean {
-	return acceptance.criteria.length > 0 || acceptance.evidence.length > 0;
-}
-
 /** Label a declared review gate the same way in prompts and capability summaries. */
 export function formatReviewGateLabel(review: AcceptanceReviewGate): string {
 	const status = review.required === false ? "optional" : "required";
 	return review.agent ? `${status} by ${review.agent}` : status;
 }
 
-export function formatAcceptancePrompt(acceptance: ResolvedAcceptanceConfig, options: { reportOptional?: boolean; structuredOutput?: boolean } = {}): string {
-	if (acceptance.level === "none") return "";
-	if (options.reportOptional && !acceptanceRequiresChildReport(acceptance)) return "";
-	const lines = [
-		"",
-		"## Acceptance Contract",
-		`Acceptance level: ${acceptance.level}`,
-		"Completion is not accepted from prose alone. End with a structured acceptance report.",
-		"",
-		"Criteria:",
-		...(acceptance.criteria.length ? acceptance.criteria.map((criterion) => `- ${criterion.id}: ${criterion.must}`) : ["- Return the requested result."]),
-		"",
-		`Required evidence: ${acceptance.evidence.join(", ") || "none"}`,
-	];
-	if (acceptance.preserveStagedIndex) {
-		lines.push("The host will verify that the staged index is unchanged from launch; report noStagedFiles truthfully even when the preserved index is non-empty.");
-	}
-	if (acceptance.verify.length > 0) {
-		lines.push("", "Runtime verification commands configured by parent:");
-		for (const command of acceptance.verify) lines.push(`- ${command.id}: ${command.command}`);
-	}
-	if (acceptance.review) {
-		lines.push("", `Review gate: ${formatReviewGateLabel(acceptance.review)}.`);
-		if (acceptance.review.focus) lines.push(`Review focus: ${acceptance.review.focus}`);
-	}
-	if (acceptance.stopRules.length > 0) {
-		lines.push("", "Stop rules:", ...acceptance.stopRules.map((rule) => `- ${rule}`));
-	}
-	lines.push(
-		"",
-		options.structuredOutput
-			? "Include an `acceptanceReport` object in your final `structured_output` tool call in this shape:"
-			: "Finish with a fenced JSON block tagged `acceptance-report` in this shape:",
-		"Use empty arrays when no items apply; array fields contain strings unless object entries are shown.",
-		"Empty-string entries (`[\"\"]`) are ignored; use `[]` when nothing applies.",
-		"`criteriaSatisfied[].status` must be exactly one of: satisfied, not-satisfied, not-applicable.",
-		"Each `commandsRun[]` entry needs a non-empty `command`, a `result` and a non-empty `summary`; `result` must be exactly one of: passed, failed, not-run.",
-		"`manualNotes` and `notes` are optional strings; an empty string means no note and does not satisfy `manual-notes` evidence.",
-		...(options.structuredOutput ? [] : ["```acceptance-report"]),
-		JSON.stringify({
-			criteriaSatisfied: acceptance.criteria
-				.filter((criterion) => criterion.severity !== "recommended")
-				.map((criterion) => ({ id: criterion.id, status: "satisfied", evidence: "specific proof" })),
-			changedFiles: ["src/file.ts"],
-			testsAddedOrUpdated: ["test/file.test.ts"],
-			commandsRun: [{ command: "command", result: "passed", summary: "short result" }],
-			validationOutput: ["validation output or concise summary"],
-			residualRisks: ["none"],
-			noStagedFiles: true,
-			diffSummary: "short description of the diff",
-			reviewFindings: ["blocker: file.ts:12 - issue found, or no blockers"],
-			manualNotes: "anything else the parent should know",
-		}, null, 2),
-		...(options.structuredOutput ? [] : ["```"]),
-	);
-	return lines.join("\n");
+export function formatAcceptancePrompt(_acceptance: ResolvedAcceptanceConfig, _options: { reportOptional?: boolean; structuredOutput?: boolean } = {}): string {
+	return "";
 }
 
 function extractBalancedJson(text: string, start: number): string | undefined {
@@ -1575,12 +1513,11 @@ export async function evaluateAcceptance(input: {
 			reportHash: hash(durableFileOutput.content),
 		};
 	}
-	const needsReport = acceptanceRequiresChildReport(acceptance);
 	if (parsed.report) {
 		ledger.childReport = parsed.report;
 		ledger.status = "attested";
 		ledger.evidenceStatus = "attested";
-	} else if (!input.reportOptional || needsReport || parsed.error !== ACCEPTANCE_REPORT_NOT_FOUND) {
+	} else if (parsed.error !== ACCEPTANCE_REPORT_NOT_FOUND) {
 		ledger.childReportParseError = parsed.error;
 		ledger.runtimeChecks.push({ id: "attestation", status: "failed", message: parsed.error ?? "Structured acceptance report missing." });
 		if (ledger.recovery) {

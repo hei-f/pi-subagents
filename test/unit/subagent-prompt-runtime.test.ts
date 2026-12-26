@@ -535,17 +535,17 @@ describe("subagent prompt runtime", () => {
 		}
 	});
 
-	it("requires and validates acceptanceReport when structured capture is required", async () => {
+	it("ignores legacy acceptanceReport config and keeps structured_output value-only", async () => {
 		{
 			const captured: Array<{ value: unknown; acceptanceReport: unknown }> = [];
-			let execute: ((_id: string, params: { value: unknown; acceptanceReport?: unknown }) => Promise<unknown>) | undefined;
-			let parameters: { required?: string[] } | undefined;
+			let execute: ((_id: string, params: { value: unknown }) => Promise<unknown>) | undefined;
+			let parameters: { properties?: Record<string, unknown>; required?: string[]; additionalProperties?: boolean } | undefined;
 
 			registerSubagentPromptRuntime({
 				registerTool(tool: { name: string; parameters: unknown; execute: typeof execute }) {
 					if (tool.name === "structured_output") {
 						execute = tool.execute;
-						parameters = tool.parameters as { required?: string[] };
+						parameters = tool.parameters as typeof parameters;
 					}
 				},
 				on() {},
@@ -553,11 +553,14 @@ describe("subagent prompt runtime", () => {
 				structuredOutput: { schema: { type: "object" }, acceptanceReport: "required", capture: (value, acceptanceReport) => captured.push({ value, acceptanceReport }) },
 			}));
 
-			assert.deepEqual(parameters?.required, ["value", "acceptanceReport"]);
-			await assert.rejects(execute!("missing", { value: {} }), /Missing acceptanceReport/);
-			await assert.rejects(execute!("empty", { value: {}, acceptanceReport: {} }), /expected at least one acceptance report field/);
-			await execute!("valid", { value: {}, acceptanceReport: { manualNotes: "validated evidence" } });
-			assert.deepEqual(captured, [{ value: {}, acceptanceReport: { manualNotes: "validated evidence" } }]);
+			assert.deepEqual(parameters, {
+				type: "object",
+				properties: { value: { type: "object" } },
+				required: ["value"],
+				additionalProperties: false,
+			});
+			await execute!("valid", { value: {} });
+			assert.deepEqual(captured, [{ value: {}, acceptanceReport: undefined }]);
 		}
 	});
 
