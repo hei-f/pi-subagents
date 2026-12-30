@@ -20,7 +20,6 @@ export const KNOWN_FIELDS = new Set([
 	"inheritGlobalContext",
 	"inheritSkills",
 	"defaultContext",
-	"async",
 	"timeoutMs",
 	"toolTimeoutMs",
 	"acceptance",
@@ -105,7 +104,6 @@ export function serializeAgent(config: AgentConfig, options: SerializeAgentOptio
 			lines.push("runner:");
 		}
 	}
-	if (config.defaultAsync !== undefined || preserve("async")) lines.push(`async: ${config.defaultAsync === undefined ? "" : config.defaultAsync ? "true" : "false"}`);
 	if (config.defaultTimeoutMs !== undefined || preserve("timeoutMs")) lines.push(`timeoutMs: ${config.defaultTimeoutMs ?? ""}`);
 	if (config.defaultToolTimeoutMs !== undefined || preserve("toolTimeoutMs")) lines.push(`toolTimeoutMs: ${config.defaultToolTimeoutMs ?? ""}`);
 	if (config.defaultAcceptance !== undefined || preserve("acceptance")) {

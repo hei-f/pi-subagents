@@ -48,7 +48,7 @@ describe("prepareWorkflowResume", () => {
 			const prepared = prepare(root, "source");
 			assert.equal(prepared.ok, true);
 			if (!prepared.ok) return;
-			assert.deepEqual(prepared.prepared.params, { workflowScript: SCRIPT, args: { n: 1 }, cwd: "/repo", async: true, reuseFrom: "source", capabilityCeiling: ceiling });
+			assert.deepEqual(prepared.prepared.params, { workflowScript: SCRIPT, args: { n: 1 }, cwd: "/repo", reuseFrom: "source", capabilityCeiling: ceiling });
 			assert.deepEqual(prepared.prepared.resumeOrigin, { sourceRunId: "source", attempt: 0 });
 			assert.equal(prepared.prepared.expectedScriptDigest, workflowScriptDigest(SCRIPT));
 			const claim = readWorkflowResumeClaim(path.join(root, "source"));

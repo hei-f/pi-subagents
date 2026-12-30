@@ -379,7 +379,6 @@ runner:
   command: ${JSON.stringify(process.execPath)}
   args: ["-e", "process.stdin.pipe(process.stdout)"]
   promptDelivery: stdin
-async: true
 ---
 Review carefully.`.replace(" description:", "description:"));
 
@@ -422,7 +421,6 @@ runner:
   provider: surf-oracle
   options:
     tier: pro
-async: true
 ---
 Review carefully.`);
 
@@ -848,21 +846,18 @@ Do work
 			inheritSkills: false,
 			source: "project",
 			filePath,
-			defaultAsync: false,
 			defaultTimeoutMs: 90_000,
 			defaultToolTimeoutMs: 600_000,
 			defaultAcceptance: { level: "none", reason: "lightweight lookup" },
 		};
 
 		const serialized = serializeAgent(agent);
-		assert.match(serialized, /^async: false$/m);
 		assert.match(serialized, /^timeoutMs: 90000$/m);
 		assert.match(serialized, /^toolTimeoutMs: 600000$/m);
 		assert.match(serialized, /^acceptance: \{"level":"none","reason":"lightweight lookup"\}$/m);
 		writeAgent(filePath, serialized);
 
 		const worker = discoverAgents(dir, "project").agents.find((candidate) => candidate.name === "worker");
-		assert.equal(worker?.defaultAsync, false);
 		assert.equal(worker?.defaultTimeoutMs, 90_000);
 		assert.equal(worker?.defaultToolTimeoutMs, 600_000);
 		assert.deepEqual(worker?.defaultAcceptance, { level: "none", reason: "lightweight lookup" });
@@ -941,13 +936,13 @@ Explore the codebase
 		writeAgent(path.join(dir, ".pi", "agents", "worker.md"), `---
 name: worker
 description: Worker
-async: sometimes
+timeoutMs: -1
 ---
 
 Do work
 `);
 
-		assert.match(discoverAgents(dir, "project").agentDiagnostics?.[0]?.error ?? "", /Agent 'worker' has invalid async frontmatter; expected true or false/);
+		assert.match(discoverAgents(dir, "project").agentDiagnostics?.[0]?.error ?? "", /Agent 'worker' has invalid timeoutMs frontmatter; expected a positive integer/);
 	});
 
 	it("rejects oversized toolTimeoutMs frontmatter at discovery", () => {

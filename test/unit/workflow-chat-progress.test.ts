@@ -6,12 +6,11 @@ import * as path from "node:path";
 import { describe, it } from "node:test";
 import { buildWorkflowChatProgressRows, isSameGitRepository, resolveWorkflowChatProgress } from "../../src/workflows/chat-progress.ts";
 import { renderSubagentResult } from "../../src/tui/render.ts";
-import { bindMissionWorkflowChildAsyncLaunch, createSubagentExecutor, foregroundResultIntercomStatus, missionWorkflowChildStatus, runMissionWorkflowChild, shouldSuppressRoutineResultIntercom } from "../../src/runs/foreground/subagent-executor.ts";
-import { encodeIndexSegment } from "../../src/runs/background/index-segment.ts";
+import { bindMissionWorkflowChildAsyncLaunch, foregroundResultIntercomStatus, missionWorkflowChildStatus, runMissionWorkflowChild, shouldSuppressRoutineResultIntercom } from "../../src/runs/foreground/subagent-executor.ts";
 import { readMissionBinding } from "../../src/missions/lifecycle.ts";
 import { nestedRunScope } from "../../src/runs/shared/nested-events.ts";
 import { createMission, readMission } from "../../src/missions/store.ts";
-import { DIRS, type Details, type SingleResult, type SubagentState } from "../../src/shared/types.ts";
+import { DIRS, type Details, type SingleResult } from "../../src/shared/types.ts";
 
 const theme = {
 	fg(_name: string, text: string): string { return text; },
@@ -42,48 +41,6 @@ function componentText(component: unknown): string {
 	return "";
 }
 
-function createState(): SubagentState {
-	return {
-		baseCwd: "",
-		currentSessionId: null,
-		asyncJobs: new Map(),
-		foregroundRuns: new Map(),
-		foregroundControls: new Map(),
-		lastForegroundControlId: null,
-		pendingForegroundControlNotices: new Map(),
-		cleanupTimers: new Map(),
-		lastUiContext: null,
-		poller: null,
-		completionSeen: new Map(),
-		watcher: null,
-		watcherRestartTimer: null,
-		resultFileCoalescer: { schedule: () => false, clear: () => {} },
-	};
-}
-
-function createExecutor() {
-	return createSubagentExecutor({
-		pi: { events: { emit() {}, on() { return () => {}; } }, getSessionName() { return "parent"; } } as any,
-		state: createState(),
-		config: { maxSubagentDepth: 2, control: {}, intercomBridge: {} } as any,
-		asyncByDefault: false,
-		tempArtifactsDir: os.tmpdir(),
-		getSubagentSessionRoot: () => os.tmpdir(),
-		expandTilde: (value) => value,
-		discoverAgents: () => ({ agents: [] as any[] }),
-	});
-}
-
-function ctx(root: string) {
-	return {
-		cwd: root,
-		hasUI: false,
-		sessionManager: { getSessionId() { return "session"; }, getSessionFile() { return null; } },
-		modelRegistry: { getAvailable() { return []; } },
-		model: { provider: "test", id: "test-model" },
-	} as any;
-}
-
 describe("workflow chat progress policy", () => {
 	it("treats managed worktrees as same repo and sibling repos as other repo", () => {
 		const repo = createRepo("pi-workflow-progress-repo-");
@@ -100,7 +57,7 @@ describe("workflow chat progress policy", () => {
 			assert.equal(resolveWorkflowChatProgress({ requested: "auto", parentCwd: repo, workflowCwd: worktree, background: true }).projection?.mode, "off");
 			assert.equal(resolveWorkflowChatProgress({ requested: "auto", parentCwd: repo, workflowCwd: other, background: false }).projection?.mode, "off");
 			assert.match(resolveWorkflowChatProgress({ requested: "live-card", parentCwd: repo, workflowCwd: other, background: false }).error ?? "", /same Git repository/i);
-			assert.match(resolveWorkflowChatProgress({ requested: "live-card", parentCwd: repo, workflowCwd: repo, background: true }).error ?? "", /omit chatProgress or use auto\/off.*async:false only when the parent must block/i);
+			assert.match(resolveWorkflowChatProgress({ requested: "live-card", parentCwd: repo, workflowCwd: repo, background: true }).error ?? "", /omit chatProgress or use auto\/off/i);
 			assert.match(resolveWorkflowChatProgress({ requested: "terminal", parentCwd: repo, workflowCwd: repo, background: false }).error ?? "", /one of: auto, off, live-card/i);
 		} finally {
 			try { git(repo, ["worktree", "remove", "--force", worktree]); } catch {}
@@ -112,103 +69,6 @@ describe("workflow chat progress policy", () => {
 });
 
 describe("workflow chat progress rendering", () => {
-	for (const scenario of ["explicit off", "non-repository auto", "cross-repository auto"] as const) {
-		it(`emits foreground lifecycle updates before settlement with ${scenario}`, async () => {
-			const root = scenario === "non-repository auto"
-				? fs.mkdtempSync(path.join(os.tmpdir(), "pi-workflow-progress-headless-"))
-				: createRepo("pi-workflow-progress-off-");
-			const other = scenario === "cross-repository auto" ? createRepo("pi-workflow-progress-cross-") : undefined;
-			try {
-				const updates: Details[] = [];
-				let settled = false;
-				const result = await createExecutor().execute(
-					"wf-headless",
-					{
-						// A non-literal agent reaches launch-time resolution instead of pre-launch validation.
-						workflowScript: `const agent = "missing-agent"; return await runs.run("scout", { agent, task: "scan" });`,
-						async: false,
-						chatProgress: scenario === "explicit off" ? "off" : "auto",
-						...(other ? { cwd: other } : {}),
-					},
-					new AbortController().signal,
-					(update) => {
-						assert.equal(settled, false);
-						updates.push(structuredClone(update.details));
-					},
-					ctx(root),
-				).then((result) => { settled = true; return result; });
-				assert.equal(result.isError, true);
-				assert.ok(updates.every((details) => details.chatProgress?.mode === "off"));
-				const started = updates.find((details) => details.workflowChildren?.children[0]?.state === "running");
-				assert.ok(started, "expected running child inventory before failure");
-				assert.equal(started.mode, "workflow");
-				assert.equal(started.runId, result.details.runId);
-				assert.equal(started.workflowChildren?.parentToolCallId, "wf-headless");
-				assert.equal(started.workflowChildren?.workflowRunId, result.details.runId);
-				assert.equal(started.workflowChildren?.inventoryComplete, false);
-				assert.equal(started.workflow?.trace[0]?.key, "scout");
-				assert.ok(updates.some((details) => details.workflow?.trace.some((entry) => entry.state === "failed")));
-				assert.equal(result.details.workflowChildren?.inventoryComplete, true);
-			} finally {
-				fs.rmSync(root, { recursive: true, force: true });
-				if (other) fs.rmSync(other, { recursive: true, force: true });
-			}
-		});
-	}
-
-	it("emits headless workflow values before returning final output without an update callback requirement", async () => {
-		const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-workflow-progress-emits-"));
-		try {
-			const updates: Details[] = [];
-			const params = { workflowScript: `emit({ phase: "checking" }); return "done";`, async: false, chatProgress: "off" as const };
-			const result = await createExecutor().execute("wf-emits", params, undefined, (update) => {
-				assert.equal(update.details.workflow?.value, undefined);
-				updates.push(structuredClone(update.details));
-			}, ctx(root));
-			assert.ok(updates.some((details) => details.workflow?.emits.some((value) => (value as { phase?: string }).phase === "checking")));
-			assert.equal(result.details.workflow?.value, "done");
-			assert.equal(result.isError, undefined);
-			const withoutCallback = await createExecutor().execute("wf-no-callback", params, undefined, undefined, ctx(root));
-			assert.equal(withoutCallback.details.workflow?.value, "done");
-		} finally {
-			fs.rmSync(root, { recursive: true, force: true });
-		}
-	});
-
-	it("emits live-card updates with bounded workflow ids", async () => {
-		const repo = createRepo("pi-workflow-progress-executor-");
-		const toolCallId = `wf-live-${"x".repeat(300)}`;
-		const workflowRunId = encodeIndexSegment(toolCallId);
-		try {
-			const updates: Array<{ details?: Details }> = [];
-			const result = await createExecutor().execute(
-				toolCallId,
-				{ workflowScript: `const agent = "missing-agent"; return await runs.run("scout", { agent, task: "scan", phase: "Validation", label: "Find renderer seam" });`, async: false },
-				new AbortController().signal,
-				(update) => updates.push(update),
-				ctx(repo),
-			);
-			assert.equal(result.isError, true);
-			const liveUpdate = updates.find((update) => update.details?.chatProgress?.mode === "live-card");
-			assert.ok(liveUpdate, "expected a live-card update");
-			assert.equal(liveUpdate.details?.runId, workflowRunId);
-			assert.equal(liveUpdate.details?.workflowChildren?.workflowRunId, workflowRunId);
-			assert.equal(liveUpdate.details?.workflow?.trace[0]?.key, "scout");
-			assert.equal(liveUpdate.details?.workflow?.trace[0]?.phase, "Validation");
-			assert.equal(liveUpdate.details?.workflow?.trace[0]?.label, "Find renderer seam");
-			const ledgerChild = result.details.mission?.workflowChildren[0];
-			assert.equal(ledgerChild?.key, "scout");
-			assert.equal(ledgerChild?.workflowRunId, workflowRunId);
-			assert.equal(ledgerChild?.agent, "missing-agent");
-			assert.equal(ledgerChild?.phase, "Validation");
-			assert.equal(ledgerChild?.status, "failed");
-			assert.equal(ledgerChild?.heartbeat?.status, "failed");
-			assert.equal(result.details.workflowChildren?.workflowRunId, workflowRunId);
-		} finally {
-			fs.rmSync(repo, { recursive: true, force: true });
-		}
-	});
-
 	it("keeps async workflow launch receipts running in the mission ledger", () => {
 		assert.equal(missionWorkflowChildStatus({
 			content: [{ type: "text", text: "Async: worker [run-1]" }],
@@ -229,9 +89,8 @@ describe("workflow chat progress rendering", () => {
 			};
 			const mission = createMission(location, { title: "Workflow", objective: "Track child" });
 			const params = bindMissionWorkflowChildAsyncLaunch(
-				{ agent: "worker", task: "run", async: true },
+				{ agent: "worker", task: "run" },
 				{ missionId: mission.id, location, autoCreated: false },
-				false,
 				asyncId,
 				nestedRootRunId,
 			);

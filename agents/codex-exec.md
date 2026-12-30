@@ -6,7 +6,6 @@ runner:
   adapter: codex-exec
   command: codex
   promptDelivery: stdin
-async: true
 systemPromptMode: replace
 inheritProjectContext: true
 inheritSkills: false

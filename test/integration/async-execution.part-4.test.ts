@@ -1,4 +1,5 @@
 import { describe, it } from "node:test";
+import { resolveControlConfig } from "../../src/runs/shared/subagent-control.ts";
 import { recoveryDescriptorPath } from "../../src/runs/shared/run-launch-folder.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
@@ -1343,8 +1344,8 @@ setTimeout(() => process.exit(90), 15000).unref();
 		}
 	});
 
-	it("checks in on a background run with no deadline instead of stopping it, and not on a run with a deadline", { timeout: 60_000, skip: !isAsyncAvailable() ? "jiti not available" : undefined }, async () => {
-		for (const timeoutMs of [undefined, 60_000]) {
+	it("checks in on a background run unless disabled or a deadline applies", { timeout: 95_000, skip: !isAsyncAvailable() ? "jiti not available" : undefined }, async () => {
+		for (const [timeoutMs, checkInAfterMs] of [[undefined, 500], [60_000, 500], [undefined, 0]] as const) {
 			mockPi.onCall({ steps: [
 				{ jsonl: [{ type: "tool_execution_start", toolCallId: "bash-long", toolName: "bash", args: { command: "make" } }] },
 				{ delay: 3_500, jsonl: [{ type: "tool_execution_end", toolCallId: "bash-long", toolName: "bash" }, events.toolResult("bash", "done"), events.assistantMessage("Done")] },
@@ -1356,18 +1357,20 @@ setTimeout(() => process.exit(90), 15000).unref();
 				artifactConfig: { enabled: false, includeInput: false, includeOutput: false, includeJsonl: false, includeMetadata: false, cleanupDays: 7 },
 				shareEnabled: false, sessionRoot: path.join(tempDir, "sessions"), maxSubagentDepth: 2,
 				...(timeoutMs !== undefined ? { timeoutMs } : {}),
-				controlConfig: { enabled: true, needsAttentionAfterMs: 999_999, activeNoticeAfterMs: 999_999, failedToolAttemptsBeforeAttention: 3, notifyOn: ["active_long_running", "needs_attention"], notifyChannels: ["event", "async"], checkInAfterMs: 500 },
+				controlConfig: resolveControlConfig({ activeNoticeAfterMs: 100, openToolAfterMs: 0, checkInAfterMs }),
 			});
-			const result = await readAsyncPayload(id);
+			const resultPath = await waitForAsyncResultFile(id, 30_000);
+			const result = JSON.parse(fs.readFileSync(resultPath, "utf8")) as AsyncResultPayload;
 			assert.equal(result.success, true);
 			const rows = fs.readFileSync(path.join(ASYNC_DIR, id, "events.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
 			const checkIns = rows.filter((row) => row.type === "subagent.control" && row.event?.reason === "check_in");
-			if (timeoutMs !== undefined) {
+			assert.equal(rows.some((row) => row.event?.reason === "tool_open_threshold"), false);
+			if (timeoutMs !== undefined || checkInAfterMs === 0) {
 				assert.deepEqual(checkIns, []);
 				continue;
 			}
 			assert.ok(checkIns.length >= 2, `expected repeated check-ins, got ${checkIns.length}`);
-			for (const row of checkIns) assert.match(row.noticeText, new RegExp(`^worker ${escapeRegExp(id.slice(0, 8))} has been running \\d+ min\\. Check it: subagent_status\\(\\{id:"${escapeRegExp(id.slice(0, 8))}"\\}\\); steer or stop it if it's stuck\\.$`));
+			for (const row of checkIns) assert.match(row.noticeText, new RegExp(`^worker ${escapeRegExp(id.slice(0, 8))} has been running \\d+s\\. Check it: subagent_status\\(\\{id:"${escapeRegExp(id.slice(0, 8))}"\\}\\); steer or stop it if it's stuck\\.$`));
 		}
 	});
 
@@ -2091,7 +2094,6 @@ setTimeout(() => process.exit(90), 15000).unref();
 			{ waitForPath: finalRelease, jsonl: [events.assistantMessage("wrapped result")] },
 		] });
 		try {
-			// async is omitted and the executor's asyncByDefault is false: the launcher forces background.
 			const launch = await executor.executePublic("launcher-run", { agent: "sandboxed", task: "Work in the sandbox" }, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
 			assert.equal(launch.isError, undefined, launch.content[0]?.text);
 			const id = launch.details?.asyncId;
@@ -2125,17 +2127,17 @@ setTimeout(() => process.exit(90), 15000).unref();
 	it("wraps a workflow-script child that selects a launcher agent", { timeout: 30_000, skip: !isAsyncAvailable() || process.platform === "win32" ? "requires jiti and a POSIX wrapper" : undefined }, async () => {
 		const { argvLog, executor } = launcherExecutor();
 		mockPi.onCall({ output: "workflow child result" });
-		const result = await executor.executePublic("launcher-workflow", { async: false, workflowScript: `return await runs.run("sandboxed", { agent: "sandboxed", task: "Work" });` }, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
+		const result = await executor.executePublic("launcher-workflow", { workflowScript: `return await runs.run("sandboxed", { agent: "sandboxed", task: "Work" });` }, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
 		assert.equal(result.isError, undefined, result.content[0]?.text);
-		const child = result.details?.workflow?.value as { ok?: boolean; output?: string };
+		const child = (await readAsyncPayload(result.details.asyncId!)).workflow?.value as { ok?: boolean; output?: string };
 		assert.equal(child.ok, true);
 		assert.equal(child.output, "workflow child result");
 		assert.equal(fs.readFileSync(argvLog, "utf-8").split("\n")[0], "tag arg");
 	});
 
-	it("runs a launcher agent whose file defaults to foreground in the background when the call omits async", { timeout: 30_000, skip: !isAsyncAvailable() || process.platform === "win32" ? "requires jiti and a POSIX wrapper" : undefined }, async () => {
+	it("runs a launcher agent in the background without a mode option", { timeout: 30_000, skip: !isAsyncAvailable() || process.platform === "win32" ? "requires jiti and a POSIX wrapper" : undefined }, async () => {
 		const { argvLog, runnerLaunchers } = launcherExecutor();
-		const executor = makeAsyncExecutor([makeAgent("sandboxed", { launcher: "wrap", defaultAsync: false })], { runnerLaunchers });
+		const executor = makeAsyncExecutor([makeAgent("sandboxed", { launcher: "wrap" })], { runnerLaunchers });
 		mockPi.onCall({ output: "defaulted result" });
 		const launch = await executor.executePublic("launcher-default-foreground", { agent: "sandboxed", task: "Work" }, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
 		assert.equal(launch.isError, undefined, launch.content[0]?.text);
@@ -2176,12 +2178,10 @@ setTimeout(() => process.exit(90), 15000).unref();
 		const runnerLaunchers = { wrap: [process.execPath, "-e", `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "ran")`] };
 		const sandboxed = makeAgent("sandboxed", { launcher: "wrap" });
 		const plain = makeAsyncExecutor([sandboxed], { runnerLaunchers });
-		const forced = makeAsyncExecutor([sandboxed], { forceTopLevelAsync: true, runnerLaunchers });
-		// forceTopLevelAsync must not rescue a foreground request. The public tool rejects clarify on its own, so clarify goes through the internal entry point.
-		for (const [request, run] of [[{ async: false }, plain.executePublic], [{ async: false }, forced.executePublic], [{ clarify: true }, forced.execute]] as const) {
-			const result = await run("launcher-refused", { agent: "sandboxed", task: "Work", ...request }, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
+		for (const request of [{ async: false }, { clarify: true }]) {
+			const result = await plain.executePublic("launcher-refused", { agent: "sandboxed", task: "Work", ...request }, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
 			assert.equal(result.isError, true);
-			assert.match(result.content[0]?.text ?? "", /Foreground children run inside the parent process, so a launcher cannot wrap them/);
+			assert.match(result.content[0]?.text ?? "", /always run in the background|does not support clarify/);
 		}
 		// A settings override can add machine to an agent whose file sets launcher; the launch must refuse it.
 		const placed = await makeAsyncExecutor([makeAgent("sandboxed", { launcher: "wrap", machine: "workmac" })], { runnerLaunchers })
@@ -2329,7 +2329,7 @@ setInterval(() => {}, 1000);
 		return { ...makeMinimalCtx(tempDir), sessionManager: { getSessionId: () => `${name}-session`, getSessionFile: () => parentSessionFile, getLeafId: () => "leaf", openSession: () => ({ createBranchedSession: () => sessionFile }) } };
 	};
 	const launchAndFinish = async (executor: ReturnType<typeof makeAsyncExecutor>, ctx: ReturnType<typeof forkCtx>, agent: string) => {
-		const launch = await executor.execute(`${agent}-launch`, { agent, task: "Do work", async: true, context: "fork", acceptance: false }, new AbortController().signal, undefined, ctx) as { isError?: boolean; content: Array<{ text?: string }>; details: { asyncId?: string } };
+		const launch = await executor.execute(`${agent}-launch`, { agent, task: "Do work", context: "fork", acceptance: false }, new AbortController().signal, undefined, ctx) as { isError?: boolean; content: Array<{ text?: string }>; details: { asyncId?: string } };
 		assert.equal(launch.isError, undefined, launch.content[0]?.text);
 		assert.equal((await readAsyncPayload(launch.details.asyncId!)).success, true);
 		return launch.details.asyncId!;
@@ -2426,13 +2426,12 @@ setInterval(() => {}, 1000);
 		assert.equal((await readAsyncPayload(again.details.asyncId!)).success, true);
 	});
 
-	it("refuses a resume with async false, a context other than the run's own, or an invalid usage budget, before anything launches", { timeout: 60_000, skip: !isAsyncAvailable() ? "jiti not available" : undefined }, async () => {
+	it("refuses a resume with a context other than the run's own, or an invalid usage budget, before anything launches", { timeout: 60_000, skip: !isAsyncAvailable() ? "jiti not available" : undefined }, async () => {
 		const executor = makeAsyncExecutor([makeAgent("plain")]);
 		const ctx = forkCtx("resume-refusals");
 		mockPi.onCall({ output: "first run" });
 		const sourceId = await launchAndFinish(executor, ctx, "plain");
 		const refusals: Array<[Record<string, unknown>, RegExp]> = [
-			[{ async: false }, /always continues a run in the background and does not accept async: false/],
 			[{ context: "fresh" }, /continues its own conversation, which started with context 'fork'/],
 			// "profile" is the agent's default context, "fresh" for an agent that names none.
 			[{ context: "profile" }, /Cannot resume with context 'profile': .* started with context 'fork'/],
@@ -2446,18 +2445,6 @@ setInterval(() => {}, 1000);
 		assert.equal(mockPi.callCount(), 1);
 	});
 
-	it("refuses a resume with a context other than the one a run launched with async false started with", { timeout: 60_000, skip: !isAsyncAvailable() ? "jiti not available" : undefined }, async () => {
-		const executor = makeAsyncExecutor([makeAgent("plain")]);
-		const ctx = forkCtx("foreground-context");
-		mockPi.onCall({ output: "first run" });
-		const first = await executor.execute("foreground-context-launch", { agent: "plain", task: "Do work", async: false, context: "fork", acceptance: false }, new AbortController().signal, undefined, ctx) as { isError?: boolean; content: Array<{ text?: string }>; details: { runId?: string } };
-		assert.equal(first.isError, undefined, first.content[0]?.text);
-		const refused = await executor.execute("foreground-context-resume", { action: "resume", id: first.details.runId!, message: "Continue", acceptance: false, context: "fresh" }, new AbortController().signal, undefined, ctx) as { isError?: boolean; content: Array<{ text?: string }> };
-		assert.equal(refused.isError, true);
-		assert.match(refused.content[0]?.text ?? "", /continues its own conversation, which started with context 'fork'/);
-		assert.equal(mockPi.callCount(), 1);
-	});
-
 	it("revives a launcher workflow child through its workflow run under the agent's launcher", { timeout: 30_000, skip: !isAsyncAvailable() || process.platform === "win32" ? "requires jiti and a POSIX wrapper" : undefined }, async () => {
 		const { argvLog, runnerLaunchers } = launcherExecutor();
 		const authority = { version: 1 as const, allowedAgents: ["sandboxed"], denyExtensions: false, sources: ["workflow-parent"] };
@@ -2465,7 +2452,6 @@ setInterval(() => {}, 1000);
 			pi: { events: createEventBus(), getSessionName: () => undefined, sendMessage() {} },
 			state: { baseCwd: tempDir, currentSessionId: "session-123", asyncJobs: new Map(), foregroundControls: new Map(), lastForegroundControlId: null },
 			config: { runnerLaunchers },
-			asyncByDefault: false,
 			tempArtifactsDir: tempDir,
 			getSubagentSessionRoot: () => tempDir,
 			expandTilde: (value: string) => value,
@@ -2474,7 +2460,7 @@ setInterval(() => {}, 1000);
 		});
 		const ctx = makeMinimalCtx(tempDir);
 		mockPi.onCall({ output: "first run" });
-		const launch = await executor.execute("launcher-workflow", { workflowScript: `return await runs.run("child", { agent: "sandboxed", task: "Work", acceptance: false })`, async: true, mission: false, capabilityCeiling: authority }, new AbortController().signal, undefined, ctx);
+		const launch = await executor.execute("launcher-workflow", { workflowScript: `return await runs.run("child", { agent: "sandboxed", task: "Work", acceptance: false })`, mission: false, capabilityCeiling: authority }, new AbortController().signal, undefined, ctx);
 		assert.equal(launch.isError, undefined, launch.content[0]?.text);
 		await readAsyncPayload(launch.details!.asyncId!);
 		assert.equal(fs.existsSync(argvLog), true, "the workflow child ran wrapped");

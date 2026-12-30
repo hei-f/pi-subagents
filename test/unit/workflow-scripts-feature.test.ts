@@ -24,7 +24,6 @@ function createExecutor(config: ExtensionConfig) {
 		pi: { events: { emit() {}, on() { return () => {}; } }, getSessionName() { return "parent"; } } as never,
 		state: createChildSafeState(),
 		config: { maxSubagentDepth: 2, control: {}, intercomBridge: {}, ...config } as never,
-		asyncByDefault: false,
 		tempArtifactsDir: os.tmpdir(),
 		getSubagentSessionRoot: () => os.tmpdir(),
 		expandTilde: (value) => value,
@@ -69,7 +68,7 @@ describe("workflow-scripts admission", () => {
 			const result = await executor.executePublic("workflow", { workflow } as SubagentParamsLike, new AbortController().signal, undefined, ctx());
 			assert.equal(resultText(result), `subagent option 'workflow' is disabled by config ${SETTING}.${REPLACEMENT}`);
 		}
-		const script = { workflowScript: "return 1;", async: true };
+		const script = { workflowScript: "return 1;" };
 		assert.equal(resultText(await executor.executePublic("public", script, new AbortController().signal, undefined, ctx())), SCRIPTS_DISABLED);
 		assert.equal(resultText(await executor.executeDelegated("delegated", script, new AbortController().signal, undefined, ctx())), SCRIPTS_DISABLED);
 		assert.equal(resultText(await executor.executeScheduled("scheduled", script, new AbortController().signal, ctx())), SCRIPTS_DISABLED);
@@ -114,12 +113,12 @@ describe("workflow-scripts admission", () => {
 		const pi = { events, on() { return () => {}; }, registerTool() {}, registerCommand: (name: string, spec: { handler(args: string, ctx: unknown): Promise<void> }) => commands.set(name, spec), registerShortcut() {}, sendMessage() {} };
 		const disposer = registerSlashCommands(pi as never, { ...createChildSafeState(), baseCwd: process.cwd() }, { workflowScriptsDisabled: true });
 		try {
-			await commands.get("run")!.handler("scout Inspect this --bg", { ...makeMinimalCtx(process.cwd()), ui: { notify() {}, setStatus() {}, setToolsExpanded() {} } });
+			await commands.get("run")!.handler("scout Inspect this", { ...makeMinimalCtx(process.cwd()), ui: { notify() {}, setStatus() {}, setToolsExpanded() {} } });
 			await new Promise<void>((resolve) => setImmediate(resolve));
 		} finally {
 			disposer.dispose();
 		}
-		assert.deepEqual(requested, [{ agent: "scout", task: "Inspect this", agentScope: "both", async: true }]);
+		assert.deepEqual(requested, [{ agent: "scout", task: "Inspect this", agentScope: "both" }]);
 	});
 });
 
@@ -134,7 +133,7 @@ describe("workflow-scripts chain/tasks normalization", () => {
 	it("accepts chain or tasks with the original request and rejects conflicts", () => {
 		const chain = [{ agent: "scout", task: "{task}" }];
 		const normalize = (input: Record<string, unknown>) => normalizePublicSubagentExecution(input, { structuredWorkflows: true });
-		assert.deepEqual(normalize({ task: "ship", chain, async: true }), { ok: true, params: { task: "ship", chain, async: true } });
+		assert.deepEqual(normalize({ task: "ship", chain }), { ok: true, params: { task: "ship", chain } });
 		const error = (input: Record<string, unknown>) => {
 			const normalized = normalize(input);
 			return normalized.ok ? undefined : normalized.error;

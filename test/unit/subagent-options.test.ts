@@ -18,7 +18,7 @@ const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 const OPTION_SAMPLES: Record<string, unknown> = {
 	extensionBindings: { "pkg/1": {} }, search: "review", name: "nightly", dir: "/tmp/run", handoffPath: "handoff.json",
 	repo: "/repo", planId: "plan-1", laneId: "lane-1", merge: {}, supersession: {}, index: 0, childId: "child-1", drain: true,
-	toolCallId: "call-1", view: "transcript", lines: 5, topic: "workflows", all: true, nonBlocking: false, stopOnAttention: false,
+	toolCallId: "call-1", view: "transcript", lines: 5, topic: "workflows",
 	replyTo: "request-1", to: "run-1", mode: "follow_up", steeringRecovery: false,
 	additional: 1, scope: "session", target: "children", focus: true, thinking: "low", at: "10m", every: "1h",
 	sessionOnly: true, quiet: true, on: ["mon"], timezone: "UTC", overlap: "skip", catchUp: "none", missionId: "mission-1",
@@ -89,8 +89,8 @@ describe("subagent tool options", () => {
 
 	it("leaves converting a provider's text values to Pi, whose validation turns them into each typed field's type", () => {
 		const launch = coreFronts().find((front) => front.name === "subagent")!;
-		const args = validateToolArguments({ name: "subagent", description: launch.description, parameters: launch.parameters }, { type: "toolCall", id: "text-values", name: "subagent", arguments: { agent: "worker", task: "true", worktree: "true", timeoutMs: "600000", async: "false" } });
-		assert.deepEqual(args, { agent: "worker", task: "true", worktree: true, timeoutMs: 600000, async: false });
+		const args = validateToolArguments({ name: "subagent", description: launch.description, parameters: launch.parameters }, { type: "toolCall", id: "text-values", name: "subagent", arguments: { agent: "worker", task: "true", worktree: "true", timeoutMs: "600000" } });
+		assert.deepEqual(args, { agent: "worker", task: "true", worktree: true, timeoutMs: 600000 });
 	});
 
 	it("rejects an unknown or wrongly typed top-level field with the fix", () => {

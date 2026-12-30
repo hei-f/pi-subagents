@@ -142,7 +142,7 @@ describe("native supervisor channel", () => {
 			const ask = tools.get("contact_supervisor")!.execute("ask", { reason, message: "Choose an approach", ...(reason === "interview_request" ? { interview: { questions: [] } } : {}) }, controller.signal);
 			try {
 				channel.start();
-				await assert.rejects(ask, /parent is blocked.*async:false.*Report the blocker.*async:true/s);
+				await assert.rejects(ask, /parent is blocked.*Report the blocker/s);
 				assert.equal(channel.pending.size, 0);
 				assert.deepEqual(notices, [], "do not queue a question that will be unanswerable when the parent sees it");
 				assert.deepEqual(fs.readdirSync(path.join(channelDir, "requests")), []);

@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { resultFilePath, resultPayloadPathForSessionRun } from "./result-files.ts";
-import type { AcceptanceLedger, ArtifactPaths, AsyncStatus, CostSummary, EffectsProjection, ExecutionProjection, Usage } from "../../shared/types.ts";
+import type { AcceptanceLedger, ArtifactPaths, AsyncStatus, CostSummary, EffectsProjection, ExecutionProjection, SingleResult, Usage } from "../../shared/types.ts";
 import { SUBAGENT_STOPPED_MESSAGE, SUBAGENT_TIMED_OUT_MESSAGE, readStatus } from "../../shared/utils.ts";
 
 export interface ImportedAsyncRoot {
@@ -11,7 +11,9 @@ export interface ImportedAsyncRoot {
 	index: number;
 }
 
-export interface ImportedAsyncRootResult {
+type PublishedChildMetadata = Pick<SingleResult, "thinking" | "launchContractDigest" | "structuredOutputFailed" | "toolBudget" | "toolBudgetBlocked">;
+
+export interface ImportedAsyncRootResult extends PublishedChildMetadata {
 	agent: string;
 	/** `snapshot` is the payload text this result was built from, so cleanup can tell it from a newer one. */
 	importedPublication?: { sessionId?: string; toolCallId?: string; snapshot: string };
@@ -52,7 +54,7 @@ interface AsyncResultFile {
 	error?: string;
 	timedOut?: boolean;
 	stopped?: boolean;
-	results?: Array<{
+	results?: Array<PublishedChildMetadata & {
 		agent?: string;
 		sessionName?: string;
 		output?: string;
@@ -213,6 +215,11 @@ function buildImportedResult(root: ImportedAsyncRoot, status: AsyncStatus | null
 		...(child?.intercomTarget ? { intercomTarget: child.intercomTarget } : {}),
 		...(child?.model ?? step?.model ? { model: child?.model ?? step?.model } : {}),
 		...(child?.requestedModel ?? step?.requestedModel ? { requestedModel: child?.requestedModel ?? step?.requestedModel } : {}),
+		...(child?.thinking ?? step?.thinking ? { thinking: child?.thinking ?? step?.thinking } : {}),
+		...(child?.launchContractDigest ? { launchContractDigest: child.launchContractDigest } : {}),
+		...(child?.structuredOutputFailed ? { structuredOutputFailed: true } : {}),
+		...(child?.toolBudget ? { toolBudget: child.toolBudget } : {}),
+		...(child?.toolBudgetBlocked ? { toolBudgetBlocked: true } : {}),
 		...(child?.contextOverflow || step?.contextOverflow ? { contextOverflow: true } : {}),
 		...(child?.totalCost ?? step?.totalCost ? { totalCost: child?.totalCost ?? step?.totalCost } : {}),
 		...(usage ? { usage } : {}),
@@ -232,7 +239,7 @@ function buildImportedResult(root: ImportedAsyncRoot, status: AsyncStatus | null
 
 export async function waitForImportedAsyncRoot(
 	root: ImportedAsyncRoot,
-	options: { pollIntervalMs?: number; terminalResultGraceMs?: number; now?: () => number; shouldAbort?: () => boolean; timeoutMessage?: string; abortedAsStopped?: boolean } = {},
+	options: { onStatus?: (status: AsyncStatus) => void; pollIntervalMs?: number; terminalResultGraceMs?: number; now?: () => number; shouldAbort?: () => boolean; timeoutMessage?: string; abortedAsStopped?: boolean } = {},
 ): Promise<ImportedAsyncRootResult> {
 	const pollIntervalMs = options.pollIntervalMs ?? 500;
 	const terminalResultGraceMs = options.terminalResultGraceMs ?? 1_000;
@@ -241,6 +248,7 @@ export async function waitForImportedAsyncRoot(
 	for (;;) {
 		const status = readStatus(root.asyncDir);
 		if (options.shouldAbort?.()) return outputFromTimeout(root, status, options.timeoutMessage ?? SUBAGENT_TIMED_OUT_MESSAGE, options.abortedAsStopped === true);
+		if (status) options.onStatus?.(status);
 		const result = readImportedResultFile(root, status);
 		if (result) return buildImportedResult(root, status, result);
 		if (isTerminalStatus(status, root.index)) {

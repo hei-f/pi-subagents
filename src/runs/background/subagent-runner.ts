@@ -62,6 +62,7 @@ import {
 	buildControlEvent,
 	deriveActivityState,
 	claimControlNotification,
+	formatCheckInDuration,
 	formatControlIntercomMessage,
 	formatControlNoticeMessage,
 	shouldEmitOpenToolAttention,
@@ -2894,7 +2895,7 @@ export async function runSubagent(
 	const checkInAfterMs = controlConfig.checkInAfterMs ?? CHECK_IN_INTERVAL_MS;
 	const checkInsSent = new Map<number, number>();
 	const maybeEmitCheckIn = (flatIndex: number, now: number): void => {
-		if (config.deadlineAt !== undefined || config.timeoutMs !== undefined || statusStepConfigs[flatIndex]?.timeoutMs !== undefined) return;
+		if (checkInAfterMs === 0 || config.deadlineAt !== undefined || config.timeoutMs !== undefined || statusStepConfigs[flatIndex]?.timeoutMs !== undefined) return;
 		const step = statusPayload.steps[flatIndex];
 		if (!step || step.status !== "running") return;
 		const elapsedMs = Math.max(0, now - (step.startedAt ?? overallStartTime));
@@ -2908,7 +2909,7 @@ export async function runSubagent(
 			agent: step.agent,
 			index: flatIndex,
 			ts: now,
-			message: `${step.agent} has been running ${Math.round(elapsedMs / 60_000)} min`,
+			message: `${step.agent} has been running ${formatCheckInDuration(elapsedMs)}`,
 			reason: "check_in",
 			elapsedMs,
 		}));

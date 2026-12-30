@@ -471,52 +471,6 @@ test("compact workflow lanes take their one child's level, or the main session's
 	}
 });
 
-test("running single-subagent cards show the configured detach shortcut", () => {
-	const running = {
-		...result("reviewer", ""),
-		progress: { status: "running", index: 0, agent: "reviewer", toolCount: 0, tokens: 0, durationMs: 0 },
-	};
-	const toolResult = {
-		content: [{ type: "text", text: "running" }],
-		details: { mode: "single", results: [running] },
-	};
-
-	const configured = componentText(renderSubagentResult(
-		toolResult as never,
-		{ expanded: false },
-		theme as any,
-		undefined,
-		undefined,
-		"ctrl+b",
-	));
-	assert.match(configured, /task: reviewer task/);
-	assert.doesNotMatch(configured, /Fleet/);
-	assert.match(configured, /Ctrl\+B to run in background/);
-
-	const unconfigured = componentText(renderSubagentResult(toolResult as never, { expanded: false }, theme as any));
-	assert.doesNotMatch(unconfigured, /run in background/);
-
-	const alreadyBackground = componentText(renderSubagentResult(
-		{ ...toolResult, details: { ...toolResult.details, asyncId: "async-123" } } as never,
-		{ expanded: false },
-		theme as any,
-		undefined,
-		undefined,
-		"ctrl+b",
-	));
-	assert.doesNotMatch(alreadyBackground, /run in background/);
-
-	const pendingBackground = componentText(renderSubagentResult(
-		{ ...toolResult, details: { ...toolResult.details, background: true } } as never,
-		{ expanded: false },
-		theme as any,
-		undefined,
-		undefined,
-		"ctrl+b",
-	));
-	assert.doesNotMatch(pendingBackground, /run in background/);
-});
-
 test("compact multi-result cards prefer bounded workflow labels over raw tasks", () => {
 	const longLabel = `Review auth flow\n${"x".repeat(140)}`;
 	const running = {

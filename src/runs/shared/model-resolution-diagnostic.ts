@@ -25,7 +25,7 @@ export function isChildModelResolutionFailure(error: string | undefined): boolea
 /**
  * A `capabilityCeiling.denyExtensions` launch loads no extension at all:
  * ambient, listed, and MCP provider extensions are all suppressed, so neither
- * `async: true` nor a frontmatter list can register the provider. Saying only
+ * ambient extensions nor a frontmatter list can register the provider. Saying only
  * the ambient-extension rule would direct the operator at remedies the ceiling
  * discards.
  */
@@ -55,7 +55,7 @@ export function formatChildModelResolutionDiagnostic(diagnostic: ChildModelResol
 		return (diagnostic.host === "parent"
 			? [
 				`${subject} ran as a foreground child, which never loads the parent's ambient extensions.`,
-				`${denyExtensionsClause(diagnostic)}, so if ${model} is served by a provider extension or is an extension-registered virtual model, that extension cannot load for this child: \`async: true\` does not help either, and listed \`subagentOnlyExtensions\` or \`extensions\` entries are suppressed.`,
+				`${denyExtensionsClause(diagnostic)}, so if ${model} is served by a provider extension or is an extension-registered virtual model, that extension cannot load for this child. Listed \`subagentOnlyExtensions\` or \`extensions\` entries are suppressed.`,
 				"Relax the capability ceiling to allow extensions, or use a model that the parent's model registry already resolves.",
 			]
 			: [
@@ -92,13 +92,13 @@ export function formatInheritedProviderDiagnostic(diagnostic: ChildModelResoluti
 	if (capabilityCeilingDeniesExtensions(diagnostic)) {
 		return [
 			facts,
-			`${denyExtensionsClause(diagnostic)}, so that extension cannot load for this child: \`async: true\` does not help either, and listed \`subagentOnlyExtensions\` or \`extensions\` entries are suppressed.`,
+			`${denyExtensionsClause(diagnostic)}, so that extension cannot load for this child. Listed \`subagentOnlyExtensions\` or \`extensions\` entries are suppressed.`,
 			`If ${provider} depends on those hooks, relax the capability ceiling to allow extensions, or use a model whose provider does not.`,
 		].join("\n");
 	}
 	return [
 		facts,
-		`If ${provider} depends on those hooks, run this agent with \`async: true\` (a background child loads the ambient extensions unless the agent sets \`extensions\`), or load the extension for this agent with \`subagentOnlyExtensions\` or \`extensions\` in the agent frontmatter.`,
+		`If ${provider} depends on those hooks, load the extension for this agent with \`subagentOnlyExtensions\` or \`extensions\` in the agent frontmatter.`,
 	].join("\n");
 }
 

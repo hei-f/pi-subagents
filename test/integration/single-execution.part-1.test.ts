@@ -133,7 +133,7 @@ describe("single sync execution", { skip: !available ? "pi packages not availabl
 	it("names a running background workflow child and its run id from launch", async () => {
 		mockPi.onCall({ matchArgIncludes: "Child A", delay: 300, output: "A done" });
 		const updates: any[] = [];
-		const result = await makeExecutor([makeAgent("worker")], {}, true).execute("wf-launch-identity", {
+		const result = await makeExecutor([makeAgent("worker")], {}).execute("wf-launch-identity", {
 			workflowScript: `return await runs.run("a", { agent: "worker", task: "Child A" });`,
 			async: false, chatProgress: "off",
 		}, undefined, (update) => updates.push(structuredClone(update.details)), makeMinimalCtx(tempDir));
@@ -160,7 +160,7 @@ describe("single sync execution", { skip: !available ? "pi packages not availabl
 
 	it("still runs a background workflow child when the host's progress callback throws at its launch", async () => {
 		mockPi.onCall({ matchArgIncludes: "Child A", delay: 100, output: "A done" });
-		const result = await makeExecutor([makeAgent("worker")], {}, true).execute("wf-launch-update-throws", {
+		const result = await makeExecutor([makeAgent("worker")], {}).execute("wf-launch-update-throws", {
 			workflowScript: `const a = await runs.run("a", { agent: "worker", task: "Child A" }); return a.ok ? "ok" : a.error;`,
 			async: false, chatProgress: "off",
 		}, undefined, (update) => {
@@ -180,37 +180,31 @@ describe("single sync execution", { skip: !available ? "pi packages not availabl
 		assert.doesNotMatch(text, /Provide exactly one mode/);
 	});
 
-	for (const { name, asyncByDefault, id } of [
-		{ name: "foreground", asyncByDefault: false, id: "workflow-foreground-sibling-stop" },
-		{ name: "async", asyncByDefault: true, id: "workflow-sibling-stop" },
-	]) {
-		it(`lists ${name} workflow siblings stopped by a failed script in the workflow result, without a separate notice`, { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
-			// hangUntilAbort still emits agent_settled first, which lets the 1s final-drain grace finish the sibling as failed before the stop lands.
-			// A release path that never appears keeps it mid-run, and its polling keeps a detached runner process alive, until the stop aborts it.
-			mockPi.onCall({ matchArgIncludes: "Slow sibling", waitForPath: path.join(tempDir, "never-released") });
-			mockPi.onCall({ matchArgIncludes: "Fails at launch", createError: "launch failed" });
-			const sent: Array<{ customType?: string; content?: string }> = [];
-			const executor = makeExecutor([makeAgent("echo")], {}, asyncByDefault, undefined, true, new Map(), undefined, undefined, createEventBus(), undefined, undefined, (message: unknown) => sent.push(message as { customType?: string; content?: string }));
-			const launch = await executor.execute(id, {
-				async: true,
-				workflowScript: `await Promise.all([runs.run("a", { agent: "echo", task: "Slow sibling" }), runs.run("b", { agent: "echo", task: "Fails at launch" })]);`,
-			}, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
-			assert.equal(launch.isError, undefined, launch.content[0]?.text ?? "workflow launch failed");
-			const resultPath = path.join(DIRS.results, `${launch.details.asyncId}.json`);
-			const eventsPath = path.join(launch.details.asyncDir!, "events.jsonl");
-			const aSettled = () => fs.existsSync(eventsPath) && fs.readFileSync(eventsPath, "utf-8").includes(`"type":"subagent.workflow.child_settled","childKey":"a"`);
-			for (let attempt = 0; attempt < 250 && !(fs.existsSync(resultPath) && aSettled()); attempt++) await new Promise((resolve) => setTimeout(resolve, 20));
-			assert.ok(aSettled(), "the stopped sibling should settle");
-			const persisted = JSON.parse(fs.readFileSync(resultPath, "utf-8")) as { results?: Array<{ workflowKey?: string; runId?: string; stopped?: boolean; success?: boolean }>; workflowChildren?: { children?: Array<{ childId?: string; state?: string; runId?: string }> } };
-			const sibling = persisted.results?.find((child) => child.workflowKey === "a");
-			assert.equal(sibling?.stopped, true, "the workflow result should list the stopped sibling");
-			assert.equal(sibling?.success, false);
-			assert.ok(sibling?.runId, "the stopped sibling should keep its run id");
-			const row = persisted.workflowChildren?.children?.find((child) => child.childId === "a");
-			assert.deepEqual({ state: row?.state, runId: row?.runId }, { state: "stopped", runId: sibling.runId });
-			assert.equal(sent.some((message) => message.customType === "subagent-incremental-child-notify" && message.content?.includes("**a**")), false);
-		});
-	}
+	it(`lists background workflow siblings stopped by a failed script in the workflow result, without a separate notice`, { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
+		// hangUntilAbort still emits agent_settled first, which lets the 1s final-drain grace finish the sibling as failed before the stop lands.
+		// A release path that never appears keeps it mid-run, and its polling keeps a detached runner process alive, until the stop aborts it.
+		mockPi.onCall({ matchArgIncludes: "Slow sibling", waitForPath: path.join(tempDir, "never-released") });
+		mockPi.onCall({ matchArgIncludes: "Fails at launch", createError: "launch failed" });
+		const sent: Array<{ customType?: string; content?: string }> = [];
+		const executor = makeExecutor([makeAgent("echo")], {}, undefined, true, new Map(), undefined, undefined, createEventBus(), undefined, undefined, (message: unknown) => sent.push(message as { customType?: string; content?: string }));
+		const launch = await executor.execute("workflow-sibling-stop", {
+			workflowScript: `await Promise.all([runs.run("a", { agent: "echo", task: "Slow sibling" }), runs.run("b", { agent: "echo", task: "Fails at launch" })]);`,
+		}, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
+		assert.equal(launch.isError, undefined, launch.content[0]?.text ?? "workflow launch failed");
+		const resultPath = path.join(DIRS.results, `${launch.details.asyncId}.json`);
+		const eventsPath = path.join(launch.details.asyncDir!, "events.jsonl");
+		const aSettled = () => fs.existsSync(eventsPath) && fs.readFileSync(eventsPath, "utf-8").includes(`"type":"subagent.workflow.child_settled","childKey":"a"`);
+		for (let attempt = 0; attempt < 250 && !(fs.existsSync(resultPath) && aSettled()); attempt++) await new Promise((resolve) => setTimeout(resolve, 20));
+		assert.ok(aSettled(), "the stopped sibling should settle");
+		const persisted = JSON.parse(fs.readFileSync(resultPath, "utf-8")) as { results?: Array<{ workflowKey?: string; runId?: string; stopped?: boolean; success?: boolean }>; workflowChildren?: { children?: Array<{ childId?: string; state?: string; runId?: string }> } };
+		const sibling = persisted.results?.find((child) => child.workflowKey === "a");
+		assert.equal(sibling?.stopped, true, "the workflow result should list the stopped sibling");
+		assert.equal(sibling?.success, false);
+		assert.ok(sibling?.runId, "the stopped sibling should keep its run id");
+		const row = persisted.workflowChildren?.children?.find((child) => child.childId === "a");
+		assert.deepEqual({ state: row?.state, runId: row?.runId }, { state: "stopped", runId: sibling.runId });
+		assert.equal(sent.some((message) => message.customType === "subagent-incremental-child-notify" && message.content?.includes("**a**")), false);
+	});
 
 	it("keeps successful children of a running async workflow out of the parent's context and wakes it for a failed one", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
 		mockPi.onCall({ matchArgIncludes: "Child A", output: "A done" });
@@ -223,9 +217,8 @@ describe("single sync execution", { skip: !available ? "pi packages not availabl
 				options: options as { triggerTurn?: boolean } | undefined,
 			});
 		};
-		const executor = makeExecutor([makeAgent("echo")], {}, false, undefined, true, new Map(), undefined, undefined, createEventBus(), undefined, undefined, sendMessage);
+		const executor = makeExecutor([makeAgent("echo")], {}, undefined, true, new Map(), undefined, undefined, createEventBus(), undefined, undefined, sendMessage);
 		const launch = await executor.execute("workflow-child-wakes", {
-			async: true,
 			workflowScript: `await runs.all([{ key: "a", agent: "echo", task: "Child A" }, { key: "b", agent: "echo", task: "Child B" }]); return await runs.run("c", { agent: "echo", task: "Child C" });`,
 		}, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
 		assert.equal(launch.isError, undefined, launch.content[0]?.text ?? "workflow launch failed");
@@ -271,7 +264,7 @@ describe("single sync execution", { skip: !available ? "pi packages not availabl
 	it("addresses a nested child's supervisor by the parent child's intercom route, not its session name", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
 		mockPi.onCall({ output: "ok" });
 		const parentChild = { intercomSessionName: "subagent-planner-run1-1" } as ChildRuntimeConfig;
-		const executor = makeExecutor([makeAgent("echo")], {}, false, undefined, true, new Map(), undefined, undefined, createEventBus(), undefined, parentChild);
+		const executor = makeExecutor([makeAgent("echo")], {}, undefined, true, new Map(), undefined, undefined, createEventBus(), undefined, parentChild);
 
 		const result = await executor.execute("nested-route", { agent: "echo", task: "Hi", intercomBridge: { mode: "always" } }, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
 
@@ -492,12 +485,12 @@ describe("single sync execution", { skip: !available ? "pi packages not availabl
 		assert.equal(child?.finalOutput, "The phrase appears in a log; nothing was blocked.");
 	});
 
-	it("keeps public structured single-child calls foreground when async is disabled by default", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
-		mockPi.onCall({ output: "Structured child used the foreground default" });
-		const executor = makeExecutor([makeAgent("echo")], {}, false);
+	it("returns a background run ID before the public single child finishes", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
+		mockPi.onCall({ output: "Background result" });
+		const executor = makeExecutor([makeAgent("echo")], {});
 
 		const result = await executor.executePublic(
-			"structured-single-foreground-default",
+			"structured-single-background",
 			{ agent: "echo", task: "Run through workflow" },
 			new AbortController().signal,
 			undefined,
@@ -505,8 +498,10 @@ describe("single sync execution", { skip: !available ? "pi packages not availabl
 		);
 
 		assert.equal(result.isError, undefined, result.content[0]?.text ?? "");
-		assert.match(result.content[0]?.text ?? "", /Structured child used the foreground default/);
-		assert.equal(result.details.asyncId, undefined);
+		assert.ok(result.details.asyncId);
+		assert.deepEqual(result.details.results, []);
+		const published = await waitForFileContent(path.join(DIRS.results, `${result.details.asyncId}.json`), "Background result");
+		assert.equal(JSON.parse(published).results[0].output, "Background result");
 	});
 
 	it("does not override structured single output unless configured by the agent", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
@@ -988,7 +983,6 @@ Answer only from the supplied synthetic text.
 			pi: { events: createEventBus(), getSessionName: () => undefined },
 			state,
 			config: {},
-			asyncByDefault: false,
 			tempArtifactsDir: tempDir,
 			getSubagentSessionRoot: () => path.join(tempDir, ".pi/subagents", "sessions"),
 			expandTilde: (value: string) => value,
@@ -1016,7 +1010,6 @@ Answer only from the supplied synthetic text.
 		const text = result.content.map((part) => part.type === "text" ? part.text : "").join("\n");
 		assert.equal(result.details.results[0]?.detachedReason, "user request");
 		assert.match(text, /Detached at user request/);
-		assert.match(text, /subagent_wait\(\{id:"[^"]+", nonBlocking:true\}\)/);
 		assert.doesNotMatch(text, /intercom coordination|supervisor request|Wait with subagent/);
 		assert.doesNotMatch(text, /subagent_wait\(\{id:"[^"]+"\}\)/);
 
@@ -1045,7 +1038,6 @@ Answer only from the supplied synthetic text.
 			pi: { events: bus, getSessionName: () => undefined },
 			state,
 			config: {},
-			asyncByDefault: false,
 			tempArtifactsDir: tempDir,
 			getSubagentSessionRoot: () => path.join(tempDir, ".pi/subagents", "sessions"),
 			expandTilde: (value: string) => value,
@@ -1138,7 +1130,7 @@ Answer only from the supplied synthetic text.
 
 	it("allows schedule.create to load its workflow script target from a path", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
 		let forwarded;
-		const executor = makeExecutor([makeAgent("echo")], {}, false, undefined, true, new Map(), undefined, async (params) => {
+		const executor = makeExecutor([makeAgent("echo")], {}, undefined, true, new Map(), undefined, async (params) => {
 			forwarded = params;
 			return { content: [{ type: "text", text: "created" }], details: { mode: "management", results: [] } };
 		});
@@ -1244,7 +1236,7 @@ Answer only from the supplied synthetic text.
 	});
 
 	it("rejects malformed public async workflows before creating run state", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
-		const executor = makeExecutor([makeAgent("echo")], {}, false, undefined, true, new Map(), undefined, undefined, createEventBus(), () => {
+		const executor = makeExecutor([makeAgent("echo")], {}, undefined, true, new Map(), undefined, undefined, createEventBus(), () => {
 			throw new Error("invalid workflows must not discover or launch agents");
 		});
 		const script = ["const value = 1;", "return (;"].join("\n");
@@ -1713,7 +1705,7 @@ Answer only from the supplied synthetic text.
 		const requestCwd = path.join(tempDir, "request-cwd");
 		fs.mkdirSync(requestCwd);
 		fs.writeFileSync(path.join(requestCwd, "workflow.js"), `return runs.run("bad key", { agent: "echo" });`);
-		const executor = makeExecutor([makeAgent("echo")], {}, false, undefined, true, new Map(), undefined, undefined, createEventBus(), (cwd) => {
+		const executor = makeExecutor([makeAgent("echo")], {}, undefined, true, new Map(), undefined, undefined, createEventBus(), (cwd) => {
 			assert.equal(cwd, requestCwd);
 			return [makeAgent("echo")];
 		});
@@ -1754,7 +1746,7 @@ Answer only from the supplied synthetic text.
 
 	it("reports missing and empty workflow script files before validation", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
 		fs.writeFileSync(path.join(tempDir, "empty.js"), " \n");
-		const executor = makeExecutor([makeAgent("echo")], {}, false, undefined, true, new Map(), undefined, undefined, createEventBus(), () => {
+		const executor = makeExecutor([makeAgent("echo")], {}, undefined, true, new Map(), undefined, undefined, createEventBus(), () => {
 			throw new Error("file input errors must not discover or launch agents");
 		});
 
@@ -1943,7 +1935,7 @@ Answer only from the supplied synthetic text.
 	it("starts workflow scripts asynchronously with a portable internal run id", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
 		mockPi.onCall({ output: "async child done" });
 		const asyncJobs: SubagentState["asyncJobs"] = new Map();
-		const executor = makeExecutor([makeAgent("echo", { aliases: ["helper"], defaultAsync: true })], { missions: { globalIndex: false } }, false, undefined, true, asyncJobs);
+		const executor = makeExecutor([makeAgent("echo", { aliases: ["helper"] })], { missions: { globalIndex: false } }, undefined, true, asyncJobs);
 		const workflowCwd = path.join(tempDir, "workflow-cwd");
 		fs.mkdirSync(workflowCwd);
 		const toolCallId = "call_demo|fc_demo";
@@ -2071,7 +2063,7 @@ Answer only from the supplied synthetic text.
 		mockPi.onCall({ output: "child output" });
 		const asyncJobs: SubagentState["asyncJobs"] = new Map();
 		const workflowControllers = new Map<string, AbortController>();
-		const executor = makeExecutor([makeAgent("echo")], {}, false, undefined, true, asyncJobs, workflowControllers);
+		const executor = makeExecutor([makeAgent("echo")], {}, undefined, true, asyncJobs, workflowControllers);
 		const started = await executor.execute(
 			`workflow-reload-assembly-${Date.now()}`,
 			{
@@ -2300,7 +2292,7 @@ Answer only from the supplied synthetic text.
 		const readStatusFile = (runId: string) => JSON.parse(fs.readFileSync(path.join(DIRS.async, runId, "status.json"), "utf-8")) as AsyncStatus;
 		const setup = (config: Record<string, unknown> = {}) => {
 			const workflowControllers = new Map<string, AbortController>();
-			const executor = makeExecutor([makeAgent("echo"), makeAgent("bg", { defaultAsync: true })], config, false, undefined, true, new Map(), workflowControllers, undefined, undefined, undefined, undefined, () => {});
+			const executor = makeExecutor([makeAgent("echo"), makeAgent("bg")], config, undefined, true, new Map(), workflowControllers, undefined, undefined, undefined, undefined, () => {});
 			const start = (params: Record<string, unknown>, sessionId?: string) => {
 				const ctx = makeMinimalCtx(tempDir);
 				if (sessionId) ctx.sessionManager.getSessionId = () => sessionId;
@@ -2986,7 +2978,6 @@ Answer only from the supplied synthetic text.
 				pi: { events: piEvents, getSessionName: () => undefined },
 				state,
 				config: {},
-				asyncByDefault: false,
 				tempArtifactsDir: tempDir,
 				getSubagentSessionRoot: () => path.join(tempDir, ".pi/subagents", "sessions"),
 				expandTilde: (value: string) => value,
@@ -3304,7 +3295,7 @@ Answer only from the supplied synthetic text.
 				notifyOn: ["active_long_running", "needs_attention"],
 				notifyChannels: ["event"],
 			},
-		}, false, undefined, true, asyncJobs);
+		}, undefined, true, asyncJobs);
 
 		const result = await executor.execute(
 			"workflow-live-activity",
@@ -3384,7 +3375,7 @@ Answer only from the supplied synthetic text.
 				notifyOn: ["needs_attention"],
 				notifyChannels: ["event"],
 			},
-		}, false, undefined, true, asyncJobs, undefined, undefined, piEvents);
+		}, undefined, true, asyncJobs, undefined, undefined, piEvents);
 
 		const result = await executor.execute(
 			"workflow-child-attention-notice",
@@ -3445,7 +3436,7 @@ Answer only from the supplied synthetic text.
 
 	it("rejects an invalid async workflow usage budget before creating run state", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
 		const asyncJobs: SubagentState["asyncJobs"] = new Map();
-		const executor = makeExecutor([makeAgent("echo")], {}, false, undefined, true, asyncJobs);
+		const executor = makeExecutor([makeAgent("echo")], {}, undefined, true, asyncJobs);
 		const runId = `scripted-workflow-invalid-budget-${Date.now()}`;
 
 		const result = await executor.execute(
@@ -3498,23 +3489,25 @@ Answer only from the supplied synthetic text.
 		fs.rmSync(resultPath, { force: true });
 	});
 
-	it("honors an omitted agent async default while awaiting the workflow child result", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
+	it("waits for the background child before publishing the workflow result", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
 		mockPi.onCall({ output: "default async child done" });
-		const executor = makeExecutor([makeAgent("echo", { defaultAsync: true })], {}, false);
+		const executor = makeExecutor([makeAgent("echo")], {});
 		const result = await executor.execute(
 			`scripted-workflow-agent-async-default-${Date.now()}`,
-			{ workflowScript: `return await runs.run("background", { agent: "echo", task: "Async child" });`, async: false },
+			{ workflowScript: `return await runs.run("background", { agent: "echo", task: "Async child" });` },
 			new AbortController().signal,
 			undefined,
 			makeMinimalCtx(tempDir),
 		);
 
 		assert.equal(result.isError, undefined, result.content[0]?.text ?? "workflow failed");
-		const child = result.details.workflow?.value as { ok?: boolean; output?: string; runId?: string } | undefined;
+		assert.ok(result.details.asyncId);
+		const published = JSON.parse(await waitForFileContent(path.join(DIRS.results, `${result.details.asyncId}.json`), "default async child done"));
+		const child = published.workflow?.value as { ok?: boolean; output?: string; runId?: string } | undefined;
 		assert.equal(child?.ok, true);
 		assert.equal(child?.output, "default async child done");
 		assert.ok(child?.runId);
-		assert.equal(result.details.results[0]?.finalOutput, "default async child done");
+		assert.equal(published.results[0]?.output, "default async child done");
 		const childDir = path.join(DIRS.async, child.runId);
 		assert.equal(fs.existsSync(childDir), true);
 		assert.equal(fs.existsSync(path.join(childDir, "workflow-result.json")), false);
@@ -3565,7 +3558,7 @@ Answer only from the supplied synthetic text.
 		const controller = new AbortController();
 		controller.abort();
 		try {
-			const result = await makeExecutor([makeAgent("echo")], {}, false, undefined, true, new Map(), undefined, undefined, piEvents).execute(
+			const result = await makeExecutor([makeAgent("echo")], {}, undefined, true, new Map(), undefined, undefined, piEvents).execute(
 				"abort-workflow-await",
 				{ agent: "echo", task: "Do not import the seeded result", async: true, workflowAwaitAsync: true, workflowChildAsyncId: runId },
 				controller.signal,
@@ -3699,7 +3692,7 @@ Answer only from the supplied synthetic text.
 	it("carries workflow child usage onto the parent's step rows", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
 		mockPi.onCall({ output: "detached child", matchArgIncludes: "Detached" });
 		mockPi.onCall({ output: "in-process child", matchArgIncludes: "In process" });
-		const started = await makeExecutor([makeAgent("echo")], {}, true).execute(
+		const started = await makeExecutor([makeAgent("echo")], {}).execute(
 			`scripted-workflow-child-usage-${Date.now()}`,
 			{ workflowScript: `const [a, b] = await runs.all([{ key: "detached", agent: "echo", task: "Detached" }, { key: "inline", agent: "echo", task: "In process", async: false }]); return a.runId;` },
 			new AbortController().signal,
@@ -3804,7 +3797,7 @@ Answer only from the supplied synthetic text.
 
 	it("stops a live async workflow through its controller", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
 		const controller = new AbortController();
-		const executor = makeExecutor([makeAgent("echo")], {}, false, undefined, true, new Map(), new Map([["workflow-stop", controller]]));
+		const executor = makeExecutor([makeAgent("echo")], {}, undefined, true, new Map(), new Map([["workflow-stop", controller]]));
 		const result = await executor.execute(
 			"stop-call",
 			{ action: "stop", id: "workflow-stop" },
@@ -3821,7 +3814,7 @@ Answer only from the supplied synthetic text.
 	it("persists parent-stopped workflow children as stopped instead of failed", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
 		mockPi.onCall({ delay: 5_000, output: "too late" });
 		const workflowControllers = new Map<string, AbortController>();
-		const executor = makeExecutor([makeAgent("echo")], {}, false, undefined, true, new Map(), workflowControllers);
+		const executor = makeExecutor([makeAgent("echo")], {}, undefined, true, new Map(), workflowControllers);
 		const started = await executor.execute(
 			`workflow-stop-child-${Date.now()}`,
 			{ workflowScript: `return await runs.run("review", { agent: "echo", task: "Wait" });` },
@@ -3887,7 +3880,7 @@ Answer only from the supplied synthetic text.
 		mockPi.onCall({ matchArgIncludes: "Slow child", delay: 5_000, output: "slow late" });
 		mockPi.onCall({ matchArgIncludes: "Fast child", delay: 250, output: "fast done" });
 		const asyncJobs: SubagentState["asyncJobs"] = new Map();
-		const executor = makeExecutor([makeAgent("echo")], {}, false, undefined, true, asyncJobs);
+		const executor = makeExecutor([makeAgent("echo")], {}, undefined, true, asyncJobs);
 		const started = await executor.execute(
 			`workflow-child-stop-${Date.now()}`,
 			{
@@ -3979,7 +3972,7 @@ Answer only from the supplied synthetic text.
 			startedAt: Date.now(),
 			updatedAt: Date.now(),
 		}]]);
-		const executor = makeExecutor([makeAgent("echo")], {}, false, undefined, true, asyncJobs);
+		const executor = makeExecutor([makeAgent("echo")], {}, undefined, true, asyncJobs);
 
 		const result = await executor.execute(
 			"stop-completed-workflow",
@@ -4429,7 +4422,7 @@ Answer only from the supplied synthetic text.
 		fs.mkdirSync(appDir, { recursive: true });
 		const rootAgents = [makeAgent("echo", { output: "root-report.md" })];
 		const appAgents = [makeAgent("echo", { output: "app-report.md" })];
-		const executor = makeExecutor(rootAgents, {}, false, undefined, true, new Map(), undefined, undefined, createEventBus(), (cwd) => path.resolve(cwd) === path.resolve(appDir) ? appAgents : rootAgents);
+		const executor = makeExecutor(rootAgents, {}, undefined, true, new Map(), undefined, undefined, createEventBus(), (cwd) => path.resolve(cwd) === path.resolve(appDir) ? appAgents : rootAgents);
 
 		const result = await executor.execute(
 			"scripted-workflow-child-cwd-omitted-output-default",
@@ -4456,7 +4449,7 @@ Answer only from the supplied synthetic text.
 		fs.mkdirSync(appDir, { recursive: true });
 		const rootAgents = [makeAgent("echo", { output: "root-report.md" })];
 		const appAgents = [makeAgent("echo", { output: "app-report.md" })];
-		const executor = makeExecutor(rootAgents, {}, false, undefined, true, new Map(), undefined, undefined, createEventBus(), (cwd) => path.resolve(cwd) === path.resolve(appDir) ? appAgents : rootAgents);
+		const executor = makeExecutor(rootAgents, {}, undefined, true, new Map(), undefined, undefined, createEventBus(), (cwd) => path.resolve(cwd) === path.resolve(appDir) ? appAgents : rootAgents);
 
 		const result = await executor.execute(
 			"scripted-workflow-child-cwd-output-default",
@@ -5313,7 +5306,7 @@ Answer only from the supplied synthetic text.
 		const childCwd = path.join(tempDir, "child-cwd");
 		fs.mkdirSync(childCwd, { recursive: true });
 		// 'reviewer' exists only at the child cwd; 'worker' exists only at the workflow cwd.
-		const executor = makeExecutor([], {}, false, undefined, true, new Map(), undefined, undefined, createEventBus(), (cwd) => cwd === childCwd ? [makeAgent("reviewer")] : [makeAgent("worker")]);
+		const executor = makeExecutor([], {}, undefined, true, new Map(), undefined, undefined, createEventBus(), (cwd) => cwd === childCwd ? [makeAgent("reviewer")] : [makeAgent("worker")]);
 		const launch = (id: string, tasks: Array<{ agent: string; task: string; cwd?: string }>) => executor.executePublic(id, { workflow: "parallel", args: { tasks }, async: false }, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
 
 		mockPi.onCall({ output: "Child cwd agent completed" });
@@ -5334,7 +5327,7 @@ Answer only from the supplied synthetic text.
 		const childCwd = path.join(tempDir, "project", "child-cwd");
 		fs.mkdirSync(childCwd, { recursive: true });
 		// 'reviewer' exists only at the child cwd; nothing exists at the workflow cwd or the parent cwd.
-		const executor = makeExecutor([], {}, false, undefined, true, new Map(), undefined, undefined, createEventBus(), (cwd) => cwd === childCwd ? [makeAgent("reviewer")] : []);
+		const executor = makeExecutor([], {}, undefined, true, new Map(), undefined, undefined, createEventBus(), (cwd) => cwd === childCwd ? [makeAgent("reviewer")] : []);
 		mockPi.onCall({ output: "Child cwd agent completed" });
 		const result = await executor.executePublic(
 			"parallel-agent-own-cwd-under-workflow-cwd",
@@ -5362,7 +5355,7 @@ Answer only from the supplied synthetic text.
 	});
 
 	it("checks literal agents with the parent model's provider-specific discovery", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
-		const executor = makeExecutor([], {}, false, undefined, true, new Map(), undefined, undefined, createEventBus(), (_cwd, provider) => provider === "openai-codex" ? [makeAgent("reviewer")] : []);
+		const executor = makeExecutor([], {}, undefined, true, new Map(), undefined, undefined, createEventBus(), (_cwd, provider) => provider === "openai-codex" ? [makeAgent("reviewer")] : []);
 		const ctx = { ...makeMinimalCtx(tempDir), model: { provider: "openai-codex", id: "gpt-test" } };
 		const validation = await executor.execute("provider-agent-validate", { action: "validate", workflowScript: `return runs.run("review", { agent: "reviewer", task: "Review" });` }, new AbortController().signal, undefined, ctx as ReturnType<typeof makeMinimalCtx>);
 		assert.equal(validation.isError, undefined, validation.content[0]?.text);
@@ -5661,7 +5654,6 @@ Answer only from the supplied synthetic text.
 		const executor = makeExecutor(
 			[makeAgent("worker", { systemPrompt: "Intercom orchestration channel:" })],
 			{},
-			false,
 			undefined,
 			true,
 			new Map(),
@@ -5756,7 +5748,6 @@ Answer only from the supplied synthetic text.
 		const executor = makeExecutor(
 			[makeAgent("worker", { systemPrompt: "Intercom orchestration channel:" })],
 			{},
-			false,
 			undefined,
 			true,
 			asyncJobs,

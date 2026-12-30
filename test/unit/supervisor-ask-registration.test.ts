@@ -16,9 +16,8 @@ import { steerWorkflowForegroundTarget } from "../../src/runs/foreground/workflo
 import { createSubagentExecutor } from "../../src/runs/foreground/subagent-executor.ts";
 import type { ForegroundRunControl, ForegroundSteerInput, SubagentState } from "../../src/shared/types.ts";
 import { DIRS, SUBAGENT_ASYNC_STARTED_EVENT } from "../../src/shared/types.ts";
-import { runSync } from "../../src/runs/foreground/execution.ts";
-import { setChildSessionFactory, type ChildSessionFactory, type ChildSessionLaunch, type ChildSessionEvent } from "../../src/runs/shared/child-session.ts";
-import { createEventBus, makeAgent } from "../support/helpers.ts";
+import { type ChildSessionLaunch, type ChildSessionEvent } from "../../src/runs/shared/child-session.ts";
+import { createEventBus } from "../support/helpers.ts";
 import { buildInProcessChildLaunch } from "../../src/runs/shared/child-launch.ts";
 
 const createdChannels: string[] = [];
@@ -195,85 +194,6 @@ function captureSupervisorPolling(t: TestContext, allowedDirs: Set<string>) {
 
 describe("supervisor ask registration", () => {
 	for (const platform of ["darwin", "win32", "linux"] as const) {
-		it(`drains foreground and workflow progress completed between ticks exactly once (${platform})`, async (t) => {
-			const root = fs.mkdtempSync(path.join(os.tmpdir(), "nested-final-progress-"));
-			const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
-			process.env.PI_CODING_AGENT_DIR = root;
-			fs.mkdirSync(path.join(root, "agents"), { recursive: true });
-			fs.writeFileSync(path.join(root, "agents", "leaf.md"), "---\nname: leaf\ndescription: Read-only leaf\ntools: read, contact_supervisor\nmodel: mock/test-model\n---\nInspect only.\n");
-			const launch = buildInProcessChildLaunch({
-				host: "parent", cwd: root, childAgentName: "coordinator", childIndex: 0,
-				sessionEnabled: false, tools: ["subagent"],
-				inheritProjectContext: false, inheritGlobalContext: false, inheritSkills: false,
-			});
-			const abort = new AbortController();
-			const runtime = hookRuntime(launch.session, platform, abort.signal);
-			const allowed = new Set<string>();
-			const polling = captureSupervisorPolling(t, allowed);
-			const leaves: ReturnType<typeof hookRuntime>[] = [];
-			setChildSessionFactory({
-				async create(childLaunch) {
-					const leaf = hookRuntime(childLaunch, platform, abort.signal);
-					leaves.push(leaf);
-					const dir = childLaunch.runtime.supervisorChannelDir!;
-					createdChannels.push(dir);
-					allowed.add(path.join(dir, "requests"));
-					assert.equal(childLaunch.runtime.orchestratorSessionId, runtime.owner);
-					await leaf.emit("session_start");
-					return {
-						sessionId: leaf.owner, sessionFile: leaf.sessionFile, modelId: "mock/test-model", messages: [],
-						subscribe: leaf.subscribe, steer: async () => {}, followUp: async () => {},
-						abort: async () => { abort.abort(); }, dispose: () => leaf.emit("session_shutdown"),
-						async prompt() {
-							await leaf.emit("agent_start");
-							await leaf.call("contact_supervisor", { reason: "progress_update", message: "Inspection complete." });
-							await leaf.emit("message_end", { message: { role: "assistant", content: [{ type: "text", text: "Inspection complete." }], model: "mock/test-model", stopReason: "stop", usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost: { total: 0 } } } });
-							await leaf.emit("agent_end");
-							await leaf.emit("agent_settled");
-						},
-					};
-				},
-				async dispose() {},
-			});
-			try {
-				for (let i = 0; i < 100; i++) writeRequest({ sessionId: runtime.owner, runId: randomUUID(), reason: "progress_update" });
-				await runtime.emit("session_start");
-				assert.equal(polling.intervals.size, 0);
-				assert.equal(polling.scans.length, 0);
-				const workflowPath = path.join(root, "inspect.js");
-				fs.writeFileSync(workflowPath, "return runs.run('inspect', { agent: 'leaf', task: 'Inspect read-only and report progress.', async: false, output: false });");
-				for (const mode of ["foreground", "workflow"] as const) {
-					const result = mode === "foreground"
-						? await runtime.call("subagent", { agent: "leaf", task: "Inspect read-only and report progress.", async: false, output: false })
-						: await runtime.call("subagent_workflow", { file: workflowPath, async: false });
-					assert.notEqual(result.isError, true, text(result));
-					assert.equal(leaves.at(-1)!.closed, true, "child starts and completes without a timer tick");
-					assert.equal(polling.intervals.size, 1, "final mailbox drain remains scheduled");
-					const scansBeforeDrain = polling.scans.length;
-					polling.tick();
-					assert.equal(polling.scans.length, scansBeforeDrain + 1, "terminal child gets exactly one final mailbox scan");
-					assert.deepEqual(runtime.notices.map(notice => notice.details?.requestId), []);
-					polling.assertScoped();
-					assert.equal(polling.intervals.size, 0, "last drain retires the poller");
-					const scans = polling.scans.length;
-					polling.tick();
-					await runtime.call("subagent_status", {}).catch(() => undefined);
-					assert.equal(polling.scans.length, scans, "retired mailboxes are not scanned by idle queries");
-					assert.equal(runtime.notices.length, 0, "progress updates do not notify the parent");
-				}
-				assert.equal(polling.starts, 2, "next launch rearms polling");
-			} finally {
-				abort.abort();
-				setChildSessionFactory(undefined);
-				for (const leaf of leaves) await leaf.emit("session_shutdown");
-				await runtime.emit("session_shutdown");
-				polling.restore();
-				if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
-				else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
-				fs.rmSync(root, { recursive: true, force: true });
-			}
-		});
-
 		it(`drains direct-async progress completed between ticks and retires only owned mailboxes (${platform})`, async (t) => {
 			const root = fs.mkdtempSync(path.join(os.tmpdir(), "nested-async-final-progress-"));
 			const launch = buildInProcessChildLaunch({
@@ -330,128 +250,69 @@ describe("supervisor ask registration", () => {
 		});
 	}
 
-	for (const platform of ["darwin", "win32"] as const) {
-		it(`answers nested A → B → C asks through the child hooks and executor (${platform})`, { timeout: 15_000 }, async () => {
-			const root = fs.mkdtempSync(path.join(os.tmpdir(), "nested-supervisor-"));
-			const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
-			process.env.PI_CODING_AGENT_DIR = root;
-			const agentsDir = path.join(root, "agents");
-			fs.mkdirSync(agentsDir, { recursive: true });
-			fs.writeFileSync(path.join(agentsDir, "leaf.md"), "---\nname: leaf\ndescription: Read-only leaf\ntools: read, contact_supervisor\nmodel: mock/test-model\n---\nInspect only.\n");
-			const a = randomUUID();
-			const parentTools = new Map<string, SupervisorTool>();
-			const parent = createNativeSupervisorChannel(makePi({ tools: parentTools }) as never, makeState(a, makeCtx(a)), { platform });
-			const runtimes: ReturnType<typeof hookRuntime>[] = [];
-			const workflows: string[] = [];
-			let cRequest: string | undefined;
-			let cReturned = false;
-			let bReturned = false;
-			let bDrainReturnedBeforeReply = false;
-			const abort = new AbortController();
-			const factory: ChildSessionFactory = {
-				async create(launch) {
-					const runtime = hookRuntime(launch, platform, abort.signal);
-					runtimes.push(runtime);
-					if (launch.runtime.supervisorChannelDir) createdChannels.push(launch.runtime.supervisorChannelDir);
-					await runtime.emit("session_start");
-					return {
-						sessionId: runtime.owner, sessionFile: runtime.sessionFile, modelId: "mock/test-model", messages: [],
-						subscribe: runtime.subscribe,
-						steer: async () => { throw new Error("steering is not a supervisor reply"); },
-						followUp: async () => { throw new Error("follow-up is not a supervisor reply"); },
-						abort: async () => { abort.abort(); },
-						dispose: () => runtime.emit("session_shutdown"),
-						async prompt() {
-							await runtime.emit("agent_start");
-							if (launch.runtime.agent === "coordinator") {
-								assert.ok(runtime.active().includes("subagent_reply"), "B answers its children through subagent_reply");
-								const workflowPath = path.join(root, "inspect.js");
-								fs.writeFileSync(workflowPath, "return runs.run('inspect', { agent: 'leaf', task: 'Inspect the repository read-only and ask which option to report.', async: false });");
-								const receipt = await runtime.call("subagent_workflow", { file: workflowPath, async: true });
-								assert.notEqual(receipt.isError, true, text(receipt));
-								workflows.push(receipt.details.asyncDir);
-								// Enter B's real prompt-runtime final drain before C writes its delayed ask.
-								await runtime.emit("agent_end");
-								bDrainReturnedBeforeReply = true;
-								assert.equal(cReturned, false, "the owner drain must yield before C is replied to");
-								// No explicit pending scan: executor activation must discover C's delayed ask.
-								await waitForCondition(() => runtime.notices.length > 0, "B to discover C's ask without a manual scan");
-								const status = await runtime.call("subagent_status", {});
-								assert.match(status.content.map(part => part.text ?? "").join("\n"), /Child questions waiting for an answer/);
-								cRequest = runtime.notices[0]!.details!.requestId;
-								assert.equal(cReturned, false);
-								await assert.rejects(parent.runParentAction({ action: "reply", replyTo: cRequest, message: "A cannot answer C" }), /No pending supervisor request found/);
-								await assert.rejects(runtime.call("subagent_reply", { replyTo: "wrong-request-id", message: "Wrong" }), /No pending supervisor request found/);
-								const escalation = await runtime.call("contact_supervisor", { reason: "need_decision", message: "C needs a choice; may I approve option A?" });
-								assert.match(text(escalation), /Approve option A/);
-								assert.equal(cReturned, false, "A's answer to B must not unblock C");
-								const reply = await runtime.call("subagent_reply", { replyTo: cRequest, message: "Use option A" });
-								assert.match(text(reply), new RegExp(`Replied to supervisor request ${cRequest}`));
-								bReturned = true;
-							} else {
-								assert.equal(launch.runtime.agent, "leaf");
-								assert.equal(launch.runtime.orchestratorSessionId, runtimes[0]!.owner, "C belongs to B's exact runtime id, not A or B's file");
-								assert.equal(runtime.active().includes("subagent"), false, "leaf must not get downward authority");
-								await new Promise(resolve => setTimeout(resolve, 25));
-								const reply = await runtime.call("contact_supervisor", { reason: "need_decision", message: "Which option?" });
-								assert.equal(reply.details.requestId, cRequest);
-								assert.match(text(reply), /Use option A/);
-								cReturned = true;
-							}
-							await runtime.emit("message_end", { message: { role: "assistant", content: [{ type: "text", text: "Inspection complete." }], model: "mock/test-model", stopReason: "stop", usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost: { total: 0 } } } });
-							await runtime.emit("agent_end");
-							await runtime.emit("agent_settled");
-						},
-					};
-				},
-				async dispose() {},
-			};
-			try {
-				parent.start();
-				setChildSessionFactory(factory);
-				const run = runSync(root, [makeAgent("coordinator", { model: "mock/test-model", tools: ["read", "subagent", "contact_supervisor"] })], "coordinator", "Inspect read-only with the assigned leaf.", {
-					runId: randomUUID(), parentSessionId: a, orchestratorIntercomTarget: "shared-name", signal: abort.signal,
-				});
-				await waitForCondition(() => runtimes.length > 0, "coordinator startup");
-				// Surface diagnostic failures immediately rather than hiding them behind an ask timeout.
-				const result = await Promise.race([
-					run.then(result => { assert.equal(result.exitCode, 0, result.error); return result; }),
-					(async () => {
-						await waitForCondition(() => {
-							// A may be idle; its explicit query is authoritative.
-							void parent.runParentAction({ action: "pending" });
-							return parent.pending.size > 0;
-						}, "B's escalation to A");
-						const [ask] = parent.pending.values();
-						assert.equal(ask!.agent, "coordinator");
-						assert.notEqual(ask!.id, cRequest);
-						await parent.runParentAction({ action: "reply", replyTo: ask!.id, message: "Approve option A" });
-						return await run;
-					})(),
-				]);
-				assert.equal(result.exitCode, 0, result.error);
-				assert.equal(bReturned, true);
-				assert.equal(bDrainReturnedBeforeReply, true);
-				assert.equal(cReturned, true, "B's final drain must await C's real blocked contact call and workflow completion");
-				for (const dir of workflows) {
-					const status = JSON.parse(fs.readFileSync(path.join(dir, "status.json"), "utf8"));
-					assert.equal(status.state, "complete", JSON.stringify(status));
-				}
-				for (const runtime of runtimes) assert.equal(runtime.closed, true);
-				const stale = writeRequest({ sessionId: runtimes[0]!.owner, runId: randomUUID() });
-				await assert.rejects(runtimes[0]!.call("subagent_reply", { replyTo: stale, message: "No authority after shutdown" }), /No pending supervisor request found/);
-			} finally {
-				abort.abort();
-				setChildSessionFactory(undefined);
-				for (const runtime of runtimes) await runtime.emit("session_shutdown");
-				parent.dispose();
-				if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
-				else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
-				for (const dir of workflows) fs.rmSync(dir, { recursive: true, force: true });
-				fs.rmSync(root, { recursive: true, force: true });
-			}
+	it("routes nested background asks only to their immediate supervisor", { timeout: 5000 }, async () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "nested-background-supervisor-"));
+		const launch = buildInProcessChildLaunch({
+			host: "parent", cwd: root, childAgentName: "coordinator", childIndex: 0,
+			sessionEnabled: false, tools: ["subagent"],
+			inheritProjectContext: false, inheritGlobalContext: false, inheritSkills: false,
 		});
-	}
+		const abort = new AbortController();
+		const parent = hookRuntime(launch.session, "darwin", abort.signal);
+		const coordinatorLaunch = buildInProcessChildLaunch({
+			host: "parent", cwd: root, childAgentName: "coordinator", childIndex: 0,
+			sessionEnabled: false, tools: ["subagent"],
+			inheritProjectContext: false, inheritGlobalContext: false, inheritSkills: false,
+		});
+		const coordinator = hookRuntime(coordinatorLaunch.session, "darwin", abort.signal);
+		const parentRun = randomUUID();
+		const leafRun = randomUUID();
+		function client(runId: string, agent: string, owner: string) {
+			const channelDir = resolveSupervisorChannelDir(runId, agent, 0);
+			createdChannels.push(channelDir);
+			const tools = new Map<string, SupervisorTool>();
+			registerNativeSupervisorClient(makePi({ tools }) as never, { channelDir, runId, agent, childIndex: 0, orchestratorSessionId: owner });
+			return tools.get("contact_supervisor")! as unknown as {
+				execute(id: string, params: { reason: string; message: string }, signal: AbortSignal): Promise<{ content: Array<{ type: string; text?: string }> }>;
+			};
+		}
+		const coordinatorContact = client(parentRun, "coordinator", parent.owner);
+		const leafContact = client(leafRun, "leaf", coordinator.owner);
+		const requests: Promise<{ content: Array<{ type: string; text?: string }> }>[] = [];
+		try {
+			await parent.emit("session_start");
+			await coordinator.emit("session_start");
+			for (const [runtime, runId, agent] of [[parent, parentRun, "coordinator"], [coordinator, leafRun, "leaf"]] as const) {
+				const dir = path.join(root, agent);
+				fs.mkdirSync(dir);
+				fs.writeFileSync(path.join(dir, "status.json"), JSON.stringify({ runId, state: "running" }));
+				runtime.events.emit(SUBAGENT_ASYNC_STARTED_EVENT, { id: runId, asyncDir: dir, agent, sessionId: runtime.sessionFile });
+			}
+			const leafAsk = leafContact.execute("leaf-ask", { reason: "need_decision", message: "Which option?" }, abort.signal);
+			requests.push(leafAsk);
+			void leafAsk.catch(() => {});
+			await waitForCondition(() => coordinator.notices.length > 0, "coordinator receives leaf ask");
+			assert.equal(parent.notices.length, 0);
+			const leafId = coordinator.notices[0]!.details!.requestId;
+			await assert.rejects(parent.call("subagent_reply", { replyTo: leafId, message: "Wrong owner" }), /No pending supervisor request found/);
+			const escalation = coordinatorContact.execute("escalate", { reason: "need_decision", message: "Approve option A?" }, abort.signal);
+			requests.push(escalation);
+			void escalation.catch(() => {});
+			await waitForCondition(() => parent.notices.length > 0, "parent receives escalation");
+			const parentId = parent.notices[0]!.details!.requestId;
+			assert.notEqual(parentId, leafId);
+			await parent.call("subagent_reply", { replyTo: parentId, message: "Approve option A" });
+			assert.match(text(await escalation), /Approve option A/);
+			await coordinator.call("subagent_reply", { replyTo: leafId, message: "Use option A" });
+			assert.match(text(await leafAsk), /Use option A/);
+		} finally {
+			abort.abort();
+			await Promise.allSettled(requests);
+			await coordinator.emit("session_shutdown");
+			await parent.emit("session_shutdown");
+			fs.rmSync(root, { recursive: true, force: true });
+		}
+	});
 
 	it("discovers a direct async child's ask without polling pending on Darwin", { timeout: 5000 }, async () => {
 		const root = fs.mkdtempSync(path.join(os.tmpdir(), "nested-async-supervisor-"));
@@ -532,7 +393,7 @@ describe("supervisor ask registration", () => {
 		let racedAsk: string | undefined;
 		const executor = createSubagentExecutor({
 			pi: {} as never, state, config: { maxSubagentDepth: 2, control: {}, intercomBridge: {} } as never,
-			asyncByDefault: false, tempArtifactsDir: root, getSubagentSessionRoot: () => root,
+			tempArtifactsDir: root, getSubagentSessionRoot: () => root,
 			expandTilde: value => value, discoverAgents: () => ({ agents: [] }),
 			findPendingAsks: target => {
 				const asks = channel.findPendingAsks(target);
@@ -647,7 +508,7 @@ describe("supervisor ask registration", () => {
 		let terminal: () => void = () => {};
 		const executor = createSubagentExecutor({
 			pi: pi as never, state, config: { maxSubagentDepth: 2, control: {}, intercomBridge: {} } as never,
-			asyncByDefault: false, tempArtifactsDir: root, getSubagentSessionRoot: () => root,
+			tempArtifactsDir: root, getSubagentSessionRoot: () => root,
 			expandTilde: (value) => value, discoverAgents: () => ({ agents: [] }),
 			activateSupervisorTransport: () => channel.activateTransport(),
 			refreshResultDelivery: () => { if ([...state.asyncJobs.values()].every(job => job.status !== "running" && job.status !== "queued")) terminal(); },
@@ -659,7 +520,7 @@ describe("supervisor ask registration", () => {
 			assert.equal(intervals.size, 0, "idle registration has no timer");
 			for (let cycle = 0; cycle < 2; cycle += 1) {
 				const done = new Promise<void>(resolve => { terminal = resolve; });
-				const result = await executor.executePublic(randomUUID(), { workflowScript: "return [];", async: true }, new AbortController().signal, undefined, ctx as never);
+				const result = await executor.executePublic(randomUUID(), { workflowScript: "return [];" }, new AbortController().signal, undefined, ctx as never);
 				assert.equal(result.isError, undefined, JSON.stringify(result));
 				const runId = result.details!.asyncId!;
 				const job = state.asyncJobs.get(runId)!;

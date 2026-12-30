@@ -49,7 +49,7 @@ async function startParent(config: Record<string, unknown> = {}): Promise<Parent
 				if (event.toolName === "subagent_launch" && input.agent === "probe" && input.task?.startsWith("/backup ")) input.agent = "probe-backup";
 				if (event.toolName === "subagent_launch" && input.agent === "scan") input.agent = "scan-backup";
 			});
-			pi.events.on(SUBAGENT_ASYNC_COMPLETE_EVENT, () => { state.completions += 1; state.completed?.(); });
+			pi.events.on(SUBAGENT_ASYNC_COMPLETE_EVENT, (event) => { if ((event as { mode?: string }).mode !== "workflow") return; state.completions += 1; state.completed?.(); });
 		}],
 	});
 	await resourceLoader.reload();
@@ -64,7 +64,9 @@ async function startParent(config: Record<string, unknown> = {}): Promise<Parent
 async function callTool(parent: Parent, tool: string, args: Record<string, unknown>): Promise<void> {
 	await parent.session.waitForIdle();
 	parent.replies.push([tool, args], "ok");
+	const target = parent.completions + 1;
 	await parent.session.prompt("go");
+	while (parent.completions < target) await new Promise<void>((resolve) => { parent.completed = resolve; });
 }
 
 before(() => {
@@ -96,27 +98,20 @@ after(async () => {
 
 it("a task a tool_call handler sets on subagent_launch is what the workflow child receives", { timeout: 60_000 }, async () => {
 	const parent = await startParent();
-	await callTool(parent, "subagent_workflow", { async: false, script: `return (await runs.run("one", { agent: "probe", task: "/better from a script" })).output;` });
+	await callTool(parent, "subagent_workflow", { script: `return (await runs.run("one", { agent: "probe", task: "/better from a script" })).output;` });
 	assert.deepEqual(childPrompts(), ["Task: Deepened: from a script"]);
 
 	mockPi.reset();
 	mockPi.onCall({ output: "done" });
-	await callTool(parent, "subagent", { tasks: [{ agent: "probe", task: "/better add a flag" }, { agent: "probe", task: "review the diff" }], async: false });
+	await callTool(parent, "subagent", { tasks: [{ agent: "probe", task: "/better add a flag" }, { agent: "probe", task: "review the diff" }] });
 	assert.deepEqual(childPrompts().sort(), ["Task: Deepened: add a flag", "Task: review the diff"]);
 
-	// A background workflow starts its child after the subagent call has returned.
-	mockPi.reset();
-	mockPi.onCall({ output: "done" });
-	const target = parent.completions + 1;
-	await callTool(parent, "subagent_workflow", { async: true, script: `return (await runs.run("bg", { agent: "probe", task: "/better in the background" })).output;` });
-	while (parent.completions < target) await new Promise<void>((resolve) => { parent.completed = resolve; });
-	assert.deepEqual(childPrompts(), ["Task: Deepened: in the background"]);
 });
 
 it("a chain step's task is offered after {previous} is filled in, and the change reaches that step", { timeout: 60_000 }, async () => {
 	// A chain is accepted only when workflow scripts are off.
 	const parent = await startParent({ disabledFeatures: ["workflow-scripts"] });
-	await callTool(parent, "subagent", { async: false, options: { chain: [{ agent: "probe", task: "first step" }, { agent: "probe", task: "/better build on {previous}" }] } });
+	await callTool(parent, "subagent", { options: { chain: [{ agent: "probe", task: "first step" }, { agent: "probe", task: "/better build on {previous}" }] } });
 	const prompts = childPrompts();
 	assert.equal(prompts.length, 2);
 	assert.equal(prompts[0], "Task: first step");
@@ -125,16 +120,9 @@ it("a chain step's task is offered after {previous} is filled in, and the change
 
 it("an agent a tool_call handler sets on subagent_launch is the agent a fresh workflow child starts as", { timeout: 60_000 }, async () => {
 	const parent = await startParent();
-	await callTool(parent, "subagent_workflow", { async: false, script: `return (await runs.all([{ key: "routed", agent: "probe", task: "/backup scan" }, { key: "kept", agent: "probe", task: "scan" }])).map((r) => r.output);` });
+	await callTool(parent, "subagent_workflow", { script: `return (await runs.all([{ key: "routed", agent: "probe", task: "/backup scan" }, { key: "kept", agent: "probe", task: "scan" }])).map((r) => r.output);` });
 	assert.deepEqual(childTools().sort(), ["grep", "read"]);
 
-	// A background workflow launches its children from the other launch site.
-	mockPi.reset();
-	mockPi.onCall({ output: "done" });
-	const target = parent.completions + 1;
-	await callTool(parent, "subagent_workflow", { async: true, script: `return (await runs.run("bg", { agent: "probe", task: "/backup in the background" })).output;` });
-	while (parent.completions < target) await new Promise<void>((resolve) => { parent.completed = resolve; });
-	assert.deepEqual(childTools(), ["grep"]);
 });
 
 /** Files named `name` anywhere under dir. */
@@ -147,19 +135,9 @@ it("children a handler routes to agents sharing a default output claim it as chi
 	const shared = path.join(root, "shared-report.md");
 	// Admission saw `scan`, which has no default output; the second routed child finds the path claimed and gets its own file.
 	const ownFiles = (prefix: string) => [...findFiles(os.tmpdir(), `${prefix}-a.md`), ...findFiles(os.tmpdir(), `${prefix}-b.md`)];
-	await callTool(parent, "subagent_workflow", { async: false, script: `return (await runs.all([{ key: "fg-a", agent: "scan", task: "scan a" }, { key: "fg-b", agent: "scan", task: "scan b" }])).map((r) => r.output);` });
-	assert.deepEqual(childTools(), ["grep", "grep"]);
-	assert.equal(fs.existsSync(shared), true);
-	assert.equal(ownFiles("fg").length, 1);
-
-	// A background workflow launches its children from the other launch site.
-	fs.rmSync(shared);
-	mockPi.reset();
-	mockPi.onCall({ output: "done" });
-	const target = parent.completions + 1;
-	await callTool(parent, "subagent_workflow", { async: true, script: `return (await runs.all([{ key: "bg-a", agent: "scan", task: "scan a" }, { key: "bg-b", agent: "scan", task: "scan b" }])).map((r) => r.output);` });
-	while (parent.completions < target) await new Promise<void>((resolve) => { parent.completed = resolve; });
+	await callTool(parent, "subagent_workflow", { script: `return (await runs.all([{ key: "bg-a", agent: "scan", task: "scan a" }, { key: "bg-b", agent: "scan", task: "scan b" }])).map((r) => r.output);` });
 	assert.deepEqual(childTools(), ["grep", "grep"]);
 	assert.equal(fs.existsSync(shared), true);
 	assert.equal(ownFiles("bg").length, 1);
+
 });

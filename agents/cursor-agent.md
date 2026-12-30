@@ -5,7 +5,6 @@ runner:
   type: external-cli
   adapter: cursor-agent
   command: cursor-agent
-async: true
 systemPromptMode: replace
 inheritProjectContext: true
 inheritSkills: false

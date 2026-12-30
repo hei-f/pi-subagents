@@ -189,6 +189,33 @@ describe("subagent control attention state", () => {
 		assert.equal(shouldEmitOpenToolAttention({ config: { ...defaults, enabled: false }, currentTool: "bash", currentToolStartedAt: 0, now: 999_999 }), false);
 	});
 
+	it("disables idle attention independently and respects per-call overrides", () => {
+		const idle = { startedAt: 0, turnCount: 1, now: 86_400_000 };
+		const config = resolveControlConfig({ needsAttentionAfterMs: 0 });
+		assert.equal(deriveActivityState({ ...idle, config }), undefined);
+		assert.equal(shouldEmitOpenToolAttention({ config, currentTool: "bash", currentToolStartedAt: 0, now: idle.now }), true);
+		assert.equal(config.failedToolAttemptsBeforeAttention, 3);
+		const enabled = resolveControlConfig(config, { needsAttentionAfterMs: 100 });
+		assert.equal(deriveActivityState({ ...idle, config: enabled }), "needs_attention");
+		assert.equal(deriveActivityState({ ...idle, config: resolveControlConfig(enabled, { needsAttentionAfterMs: 0 }) }), undefined);
+		assert.equal(resolveControlConfig({ needsAttentionAfterMs: -1 }).needsAttentionAfterMs, 60_000);
+	});
+
+	it("controls tool attention and periodic check-ins independently", () => {
+		const tool = { currentTool: "bash", currentToolStartedAt: 0 };
+		const global = resolveControlConfig({ openToolAfterMs: 0, checkInAfterMs: 900_000 });
+		assert.equal(shouldEmitOpenToolAttention({ config: global, ...tool, now: 999_999 }), false);
+		assert.equal(global.checkInAfterMs, 900_000);
+		assert.equal(deriveActivityState({ config: global, startedAt: 0, turnCount: 1, now: 60_001 }), "needs_attention");
+		const local = resolveControlConfig(global, { openToolAfterMs: 600_000, checkInAfterMs: 0 });
+		assert.equal(local.checkInAfterMs, 0);
+		assert.equal(shouldEmitOpenToolAttention({ config: local, ...tool, now: 599_999 }), false);
+		assert.equal(shouldEmitOpenToolAttention({ config: local, ...tool, now: 600_000 }), true);
+		const invalid = resolveControlConfig({ activeNoticeAfterMs: 123, openToolAfterMs: -5, checkInAfterMs: 0.5 });
+		assert.equal(invalid.checkInAfterMs, 1_800_000);
+		assert.equal(shouldEmitOpenToolAttention({ config: invalid, ...tool, now: 123 }), true);
+	});
+
 	it("supports opt-in turn and token long-running thresholds", () => {
 		const tokenBudget = resolveControlConfig(undefined, { activeNoticeAfterMs: 999_999, activeNoticeAfterTokens: 500_000 });
 		const turnBudget = resolveControlConfig(undefined, { activeNoticeAfterMs: 999_999, activeNoticeAfterTurns: 5 });

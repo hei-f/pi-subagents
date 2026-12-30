@@ -930,7 +930,7 @@ export default function() {
 		const executor = makeAsyncExecutor(agents);
 		const id = `async-schema-default-${Date.now().toString(36)}`;
 		mockPi.onCall({ output: "ordinary prose" });
-		const launch = await executor.execute(id, { agent: "typed", task: "Return data", async: true, runId: id, acceptance: false, artifacts: false }, new AbortController().signal, undefined, makeMinimalCtx(tempDir)) as AsyncExecutionResult;
+		const launch = await executor.execute(id, { agent: "typed", task: "Return data", runId: id, acceptance: false, artifacts: false }, new AbortController().signal, undefined, makeMinimalCtx(tempDir)) as AsyncExecutionResult;
 		assert.equal(launch.isError, undefined);
 		const payload = await readAsyncPayload(launch.details.asyncId!);
 		assert.equal(payload.success, false);
@@ -944,30 +944,25 @@ export default function() {
 		const executor = makeAsyncExecutor(discoverAgents(tempDir, "project").agents);
 		mockPi.onCall({ output: "ordinary prose" });
 		const inherited = await executor.execute("workflow-schema-default", {
-			async: false,
 			workflowScript: `return runs.run("typed", { agent: "typed", task: "Return data", acceptance: { level: "checked", report: "on" } });`,
 		}, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
-		assert.equal(inherited.isError, true);
-		assert.match(inherited.content[0]?.type === "text" ? inherited.content[0].text : "", /Missing structured_output call/);
+		assert.match((await readAsyncPayload(inherited.details.asyncId!)).error ?? "", /Missing structured_output call/);
 
 		const disabled = await executor.execute("workflow-schema-disabled", {
-			async: false,
 			workflowScript: `return runs.run("typed", { agent: "typed", task: "Return prose", outputSchema: false, acceptance: { level: "checked", report: "on" } });`,
 		}, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
-		assert.equal(disabled.isError, true);
-		assert.match(disabled.content[0]?.type === "text" ? disabled.content[0].text : "", /acceptance\.report requires outputSchema/);
+		assert.match((await readAsyncPayload(disabled.details.asyncId!)).error ?? "", /acceptance\.report requires outputSchema/);
 
 		mockPi.onCall({ output: "missing structured call" });
 		mockPi.onCall({ output: "false opted out" });
 		const parallel = await executor.execute("workflow-schema-parallel", {
-			async: false,
 			workflowScript: `const children = await runs.all([
 				{ key: "inherited", agent: "typed", task: "Return data", acceptance: false },
 				{ key: "disabled", agent: "typed", task: "Return prose", outputSchema: false, acceptance: false }
 			]); return children.map(({ key, ok, error, output }) => ({ key, ok, error, output }));`,
 		}, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
 		assert.equal(parallel.isError, undefined, parallel.content[0]?.type === "text" ? parallel.content[0].text : undefined);
-		const children = parallel.details.workflow?.value as Array<{ key: string; ok: boolean; error?: string; output: string }>;
+		const children = (await readAsyncPayload(parallel.details.asyncId!)).workflow?.value as Array<{ key: string; ok: boolean; error?: string; output: string }>;
 		assert.equal(children.find(({ key }) => key === "inherited")?.ok, false);
 		assert.match(children.find(({ key }) => key === "inherited")?.error ?? "", /Missing structured_output call/);
 		assert.deepEqual(children.find(({ key }) => key === "disabled"), { key: "disabled", ok: true, output: "false opted out" });
@@ -1133,7 +1128,6 @@ export default function() {
 			pi: { events: createEventBus(), getSessionName: () => undefined },
 			state,
 			config: { maxActiveAsyncRunsPerSession: 1, artifactDir: "project" },
-			asyncByDefault: false,
 			tempArtifactsDir: tempDir,
 			getSubagentSessionRoot: () => path.join(tempDir, "sessions"),
 			expandTilde: (p: string) => p,
@@ -1144,7 +1138,7 @@ export default function() {
 		context.sessionManager.getSessionId = () => "session-cap";
 		const previousDepth = process.env.PI_SUBAGENT_DEPTH;
 		process.env.PI_SUBAGENT_DEPTH = "0";
-		const result = await executor.execute("cap-rejected", { agent: "worker", task: "Must not start", async: true }, new AbortController().signal, undefined, context);
+		const result = await executor.execute("cap-rejected", { agent: "worker", task: "Must not start" }, new AbortController().signal, undefined, context);
 		if (previousDepth === undefined) delete process.env.PI_SUBAGENT_DEPTH;
 		else process.env.PI_SUBAGENT_DEPTH = previousDepth;
 		assert.equal(result.isError, true);
@@ -1163,7 +1157,6 @@ export default function() {
 			pi: { events: createEventBus(), getSessionName: () => undefined },
 			state: { baseCwd: tempDir, currentSessionId: "session-cap-resume", asyncJobs: new Map(), fleetJobs: new Map(), foregroundControls: new Map(), lastForegroundControlId: null },
 			config: { maxActiveAsyncRunsPerSession: 1 },
-			asyncByDefault: false,
 			tempArtifactsDir: tempDir,
 			getSubagentSessionRoot: () => path.join(tempDir, "sessions"),
 			expandTilde: (p: string) => p,
@@ -1174,8 +1167,9 @@ export default function() {
 		const previousDepth = process.env.PI_SUBAGENT_DEPTH;
 		process.env.PI_SUBAGENT_DEPTH = "0";
 		try {
-			const first = await executor.execute("cap-resume-first", { agent: "worker", task: "First pass", async: false }, new AbortController().signal, undefined, context);
-			const runId = first.details?.runId;
+			const first = await executor.execute("cap-resume-first", { agent: "worker", task: "First pass" }, new AbortController().signal, undefined, context);
+			const runId = first.details?.asyncId;
+			await readAsyncPayload(runId!);
 			assert.ok(runId, first.content[0]?.type === "text" ? first.content[0].text : "");
 			const refused = await executor.execute("cap-resume-refused", { action: "resume", id: runId, message: "More", timeoutMs: 5_000, maxRuntimeMs: 6_000 }, new AbortController().signal, undefined, context);
 			assert.equal(refused.isError, true);
@@ -1198,7 +1192,6 @@ export default function() {
 			pi: { events: createEventBus(), getSessionName: () => undefined },
 			state: { baseCwd: tempDir, currentSessionId: "session-cap-fast", asyncJobs: new Map(), fleetJobs: new Map(), foregroundControls: new Map(), lastForegroundControlId: null },
 			config: { maxActiveAsyncRunsPerSession: 1 },
-			asyncByDefault: false,
 			tempArtifactsDir: tempDir,
 			getSubagentSessionRoot: () => path.join(tempDir, "sessions"),
 			expandTilde: (p: string) => p,
@@ -1210,8 +1203,9 @@ export default function() {
 		const previousDepth = process.env.PI_SUBAGENT_DEPTH;
 		process.env.PI_SUBAGENT_DEPTH = "0";
 		try {
-			const first = await executor.execute("cap-fast-first", { agent: "worker", task: "First pass", async: false }, new AbortController().signal, undefined, context);
-			const runId = first.details?.runId;
+			const first = await executor.execute("cap-fast-first", { agent: "worker", task: "First pass" }, new AbortController().signal, undefined, context);
+			const runId = first.details?.asyncId;
+			await readAsyncPayload(runId!);
 			assert.ok(runId, first.content[0]?.type === "text" ? first.content[0].text : "");
 			await assert.rejects(
 				executor.execute("cap-fast-refused", { action: "resume", id: runId, message: "More", fast: true }, new AbortController().signal, undefined, context),
@@ -1245,7 +1239,6 @@ export default function() {
 			pi: { events: createEventBus(), getSessionName: () => undefined },
 			state,
 			config: { maxSubagentSpawnsPerSession: 1 },
-			asyncByDefault: false,
 			tempArtifactsDir: tempDir,
 			getSubagentSessionRoot: () => path.join(tempDir, "sessions"),
 			expandTilde: (p: string) => p,
@@ -1256,7 +1249,7 @@ export default function() {
 		retainedCtx.model = { provider: "deepseek", id: "scheduled-model" };
 		const launch = await executor.executeScheduled(
 			`scheduled-owner-${Date.now().toString(36)}`,
-			{ agent: "worker", task: "Run retained project timer", async: true, acceptance: false },
+			{ agent: "worker", task: "Run retained project timer", acceptance: false },
 			new AbortController().signal,
 			retainedCtx,
 		) as AsyncExecutionResult;
@@ -1269,7 +1262,7 @@ export default function() {
 		assert.deepEqual(state.subagentSpawns, { sessionId: "session-b", count: 1, configuredLimit: 1, granted: 1, grantHistory: [] });
 		const blocked = await executor.executeScheduled(
 			`scheduled-owner-blocked-${Date.now().toString(36)}`,
-			{ agent: "worker", task: "Exceed the retained owner budget", async: true, acceptance: false },
+			{ agent: "worker", task: "Exceed the retained owner budget", acceptance: false },
 			new AbortController().signal,
 			retainedCtx,
 		);
@@ -1296,7 +1289,6 @@ export default function() {
 			pi: { events: createEventBus(), getSessionName: () => undefined },
 			state,
 			config: {},
-			asyncByDefault: false,
 			tempArtifactsDir: tempDir,
 			getSubagentSessionRoot: () => path.join(tempDir, "sessions"),
 			expandTilde: (p: string) => p,
@@ -1307,7 +1299,7 @@ export default function() {
 
 		const launch = await executor.executeScheduled(
 			`scheduled-owner-no-model-${Date.now().toString(36)}`,
-			{ agent: "worker", task: "Run owner without model", async: true, acceptance: false },
+			{ agent: "worker", task: "Run owner without model", acceptance: false },
 			new AbortController().signal,
 			retainedCtx,
 		) as AsyncExecutionResult;
@@ -1339,7 +1331,6 @@ export default function() {
 			pi: { events: createEventBus(), getSessionName: () => undefined },
 			state,
 			config: { maxSubagentSpawnsPerSession: 5 },
-			asyncByDefault: false,
 			tempArtifactsDir: tempDir,
 			getSubagentSessionRoot: () => path.join(tempDir, "sessions"),
 			expandTilde: (p: string) => p,
@@ -1350,7 +1341,7 @@ export default function() {
 		const workflowId = `scheduled-workflow-${Date.now().toString(36)}`;
 		const launch = await executor.executeScheduled(
 			workflowId,
-			{ workflowScript: `return await runs.status("${workflowId}")`, async: true },
+			{ workflowScript: `return await runs.status("${workflowId}")` },
 			new AbortController().signal,
 			retainedCtx,
 		) as AsyncExecutionResult;
@@ -1379,7 +1370,6 @@ export default function() {
 			pi: { events: createEventBus(), getSessionName: () => undefined },
 			state,
 			config: {},
-			asyncByDefault: false,
 			tempArtifactsDir: tempDir,
 			getSubagentSessionRoot: () => path.join(tempDir, "sessions"),
 			expandTilde: (p: string) => p,
@@ -1394,7 +1384,7 @@ export default function() {
 		continuedCtx.sessionManager.getSessionId = () => "session-continued";
 		const launch = await executor.execute(
 			"continued-async-child",
-			{ agent: "worker", task: "Do work", async: true, acceptance: false },
+			{ agent: "worker", task: "Do work", acceptance: false },
 			new AbortController().signal,
 			undefined,
 			continuedCtx,
@@ -1423,7 +1413,6 @@ export default function() {
 			pi: { events: createEventBus(), getSessionName: () => undefined },
 			state,
 			config: {},
-			asyncByDefault: false,
 			tempArtifactsDir: tempDir,
 			getSubagentSessionRoot: () => path.join(tempDir, "sessions"),
 			expandTilde: (p: string) => p,
@@ -1439,7 +1428,7 @@ export default function() {
 
 		const launch = await executor.execute(
 			"workflow-parent-model",
-			{ workflowScript: `await runs.run("inherited", { agent: "worker", task: "Do inherited work" }); return runs.run("explicit", { agent: "worker", task: "Do explicit work", model: "openai/gpt-5-mini" });`, async: true },
+			{ workflowScript: `await runs.run("inherited", { agent: "worker", task: "Do inherited work" }); return runs.run("explicit", { agent: "worker", task: "Do explicit work", model: "openai/gpt-5-mini" });` },
 			new AbortController().signal,
 			undefined,
 			context,
@@ -1517,7 +1506,7 @@ export default function() {
 			};
 			mockPi.onCall({ jsonl: [events.assistantMessage("Initial work", route)] });
 			const launch = await makeAsyncExecutor(agents, { modelResponseAliases: scenario.original }).execute(
-				`alias-launch-${index}`, { agent: "worker", task: "Do work", async: true, context: "fork", acceptance: false },
+				`alias-launch-${index}`, { agent: "worker", task: "Do work", context: "fork", acceptance: false },
 				new AbortController().signal, undefined, ctx,
 			) as AsyncExecutionResult;
 			assert.ok(!launch.isError, launch.content[0]?.text);
@@ -1566,7 +1555,6 @@ export default function() {
 			pi: { events: createEventBus(), getSessionName: () => undefined },
 			state: { baseCwd: tempDir, currentSessionId: sessionId, asyncJobs: new Map(), foregroundControls: new Map(), lastForegroundControlId: null },
 			config: {},
-			asyncByDefault: false,
 			tempArtifactsDir: tempDir,
 			getSubagentSessionRoot: () => tempDir,
 			expandTilde: (value: string) => value,
@@ -1576,7 +1564,7 @@ export default function() {
 		const executor = makeExecutor();
 		mockPi.onCall({ output: "Initial planning complete" });
 		const launch = await executor.execute(
-			"allowlist-launch", { agent: "planner", task: "Plan", async: true, context: "fork", acceptance: false },
+			"allowlist-launch", { agent: "planner", task: "Plan", context: "fork", acceptance: false },
 			new AbortController().signal, undefined, ctx,
 		) as AsyncExecutionResult;
 		assert.ok(!launch.isError, launch.content[0]?.text);
@@ -1632,7 +1620,6 @@ export default function() {
 			pi: { events: createEventBus(), getSessionName: () => undefined, sendMessage() {} },
 			state: { baseCwd: tempDir, currentSessionId: "session-123", asyncJobs: new Map(), foregroundControls: new Map(), lastForegroundControlId: null },
 			config: {},
-			asyncByDefault: false,
 			tempArtifactsDir: tempDir,
 			getSubagentSessionRoot: () => tempDir,
 			expandTilde: (value: string) => value,
@@ -1642,7 +1629,7 @@ export default function() {
 		mockPi.onCall({ output: "Initial workflow child complete" });
 		const launch = await executor.execute(
 			"workflow-parent-authority-launch",
-			{ workflowScript: `return await runs.run("planner", { agent: "planner", task: "Plan", acceptance: false })`, async: true, mission: false, capabilityCeiling: parentAuthority },
+			{ workflowScript: `return await runs.run("planner", { agent: "planner", task: "Plan", acceptance: false })`, mission: false, capabilityCeiling: parentAuthority },
 			new AbortController().signal, undefined, ctx,
 		) as AsyncExecutionResult;
 		assert.ok(!launch.isError, launch.content[0]?.text);
@@ -1677,7 +1664,6 @@ export default function() {
 			pi: { events: createEventBus(), getSessionName: () => undefined, sendMessage() {} },
 			state: { baseCwd: tempDir, currentSessionId: "session-123", asyncJobs: new Map(), foregroundControls: new Map(), lastForegroundControlId: null },
 			config: {},
-			asyncByDefault: false,
 			tempArtifactsDir: tempDir,
 			getSubagentSessionRoot: () => tempDir,
 			expandTilde: (value: string) => value,
@@ -1687,7 +1673,7 @@ export default function() {
 		mockPi.onCall({ output: "Built" });
 		const launch = await executor.execute(
 			"workflow-child-cwd-launch",
-			{ workflowScript: `return await runs.run("build", { agent: "builder", task: "Build", cwd: ${JSON.stringify(childCwd)}, worktree: false, acceptance: false })`, async: true, mission: false, capabilityCeiling: ceiling },
+			{ workflowScript: `return await runs.run("build", { agent: "builder", task: "Build", cwd: ${JSON.stringify(childCwd)}, worktree: false, acceptance: false })`, mission: false, capabilityCeiling: ceiling },
 			new AbortController().signal, undefined, ctx,
 		) as AsyncExecutionResult;
 		assert.ok(!launch.isError, launch.content[0]?.text);
@@ -1714,7 +1700,6 @@ export default function() {
 			pi: { events: createEventBus(), getSessionName: () => undefined, sendMessage() {} },
 			state: { baseCwd: tempDir, currentSessionId: "session-123", asyncJobs: new Map(), foregroundControls: new Map(), lastForegroundControlId: null },
 			config: {},
-			asyncByDefault: false,
 			tempArtifactsDir: tempDir,
 			getSubagentSessionRoot: () => tempDir,
 			expandTilde: (value: string) => value,
@@ -1726,7 +1711,7 @@ export default function() {
 		mockPi.onCall({ jsonl: [{ ...reply, message: { ...reply.message, thinkingLevel: "high" } }] });
 		const launch = await executor.execute(
 			"workflow-child-thinking-launch",
-			{ workflowScript: `return await runs.run("build", { agent: "builder", task: "Build", worktree: false, acceptance: false })`, async: true, mission: false, capabilityCeiling: ceiling },
+			{ workflowScript: `return await runs.run("build", { agent: "builder", task: "Build", worktree: false, acceptance: false })`, mission: false, capabilityCeiling: ceiling },
 			new AbortController().signal, undefined, ctx,
 		) as AsyncExecutionResult;
 		assert.ok(!launch.isError, launch.content[0]?.text);
@@ -1797,7 +1782,7 @@ export default function() {
 		mockPi.onCall({ output: "Initial work" });
 		const executor = makeAsyncExecutor(agents);
 		const launch = await executor.execute(
-			"startup-control-launch", { agent: "worker", task: "Do work", async: true, context: "fork", acceptance: false },
+			"startup-control-launch", { agent: "worker", task: "Do work", context: "fork", acceptance: false },
 			new AbortController().signal, undefined, ctx,
 		) as AsyncExecutionResult;
 		assert.ok(!launch.isError, launch.content[0]?.text);
@@ -1879,7 +1864,7 @@ syncBuiltinESMExports();
 		const executor = makeAsyncExecutor([makeAgent("worker")]);
 		const launch = await executor.execute(
 			"forked-cross-cwd",
-			{ agent: "worker", task: "Do work", async: true, context: "fork", cwd: childCwd },
+			{ agent: "worker", task: "Do work", context: "fork", cwd: childCwd },
 			new AbortController().signal,
 			undefined,
 			ctx,
@@ -1928,7 +1913,7 @@ syncBuiltinESMExports();
 		};
 		const launch = await makeAsyncExecutor([makeAgent("worker")]).execute(
 			"forked-parent-model",
-			{ agent: "worker", task: "Do work", async: true, context: "fork" },
+			{ agent: "worker", task: "Do work", context: "fork" },
 			new AbortController().signal,
 			undefined,
 			ctx,
@@ -1958,7 +1943,7 @@ syncBuiltinESMExports();
 
 		const launch = await makeAsyncExecutor([makeAgent("worker")]).execute(
 			"forked-cache-key",
-			{ agent: "worker", task: "Inspect cache affinity", async: true, context: "fork" },
+			{ agent: "worker", task: "Inspect cache affinity", context: "fork" },
 			new AbortController().signal,
 			undefined,
 			ctx,
@@ -2048,19 +2033,19 @@ syncBuiltinESMExports();
 		assert.ok(revived.results[0]?.output?.includes(`Output saved to: ${revivedReport}`), revived.results[0]?.output);
 	});
 
-	it("writes an output-less resume of a relative-output foreground run next to its saved report", { skip: !isAsyncAvailable() || !createSubagentExecutor ? "jiti or executor not available" : undefined }, async () => {
+	it("writes an output-less resume of a relative-output background run next to its saved report", { skip: !isAsyncAvailable() || !createSubagentExecutor ? "jiti or executor not available" : undefined }, async () => {
 		const executor = makeAsyncExecutor([makeAgent("worker")]);
 		mockPi.onCall({ output: "Stage 1 report" });
 		const first = await executor.execute("foreground-relative-output", {
-			agent: "worker", task: "Initial work", async: false, acceptance: false, output: "report.md",
+			agent: "worker", task: "Initial work", acceptance: false, output: "report.md",
 		}, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
 		assert.equal(first.isError, undefined, first.content[0]?.type === "text" ? first.content[0].text : undefined);
-		const report = first.details.results[0]?.savedOutputPath ?? "";
+		const report = (await readAsyncPayload(first.details.asyncId!)).results[0]?.savedOutputPath ?? "";
 		assert.match(fs.readFileSync(report, "utf-8"), /Stage 1 report/);
 
 		mockPi.onCall({ output: "Stage 2 report" });
 		const result = await executor.execute("revive-relative-output", {
-			action: "resume", id: first.details.runId, message: "Continue", acceptance: false,
+			action: "resume", id: first.details.asyncId, message: "Continue", acceptance: false,
 		}, new AbortController().signal, undefined, makeMinimalCtx(tempDir)) as AsyncExecutionResult;
 		assert.ok(!result.isError, result.content[0]?.text);
 		await readAsyncPayload(result.details.asyncId!);
@@ -2329,10 +2314,9 @@ syncBuiltinESMExports();
 		});
 		try {
 			const result = await executor.execute("workflow-required-disposed", {
-				async: false,
 				workflowScript: `return runs.run("ext", { agent: "external", task: "Review", cwd: ${JSON.stringify(childCwd)} });`,
 			}, new AbortController().signal, undefined, makeMinimalCtx(tempDir)) as AsyncExecutionResult;
-			assert.match(JSON.stringify(result), /requires child extensions \(host-policy\) for every runner/);
+			assert.match(JSON.stringify(result.details.asyncId ? await readAsyncPayload(result.details.asyncId) : result), /requires child extensions \(host-policy\) for every runner/);
 		} finally {
 			registration.dispose();
 		}

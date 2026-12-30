@@ -95,6 +95,37 @@ describe("async chain root attachment", () => {
 		assert.equal(result.exitCode, 0);
 	});
 
+	it("preserves published delegation metadata when importing a failed child", async () => {
+		const importedRoot = root();
+		const toolBudget = { hard: 0, block: "*", outcome: "hard-blocked", toolCount: 0 };
+		writeJson(path.join(importedRoot.asyncDir, "status.json"), {
+			runId: importedRoot.runId,
+			mode: "single",
+			state: "failed",
+			startedAt: 1,
+			steps: [{ agent: "worker", status: "failed", thinking: "low" }],
+		});
+		writeJson(importedRoot.resultPath, {
+			state: "failed",
+			results: [{
+				agent: "worker",
+				error: "Invalid structured output",
+				thinking: "high",
+				launchContractDigest: "digest",
+				structuredOutputFailed: true,
+				toolBudget,
+				toolBudgetBlocked: true,
+			}],
+		});
+
+		const result = await waitForImportedAsyncRoot(importedRoot, { pollIntervalMs: 1 });
+		assert.equal(result.thinking, "high");
+		assert.equal(result.launchContractDigest, "digest");
+		assert.equal(result.structuredOutputFailed, true);
+		assert.deepEqual(result.toolBudget, toolBudget);
+		assert.equal(result.toolBudgetBlocked, true);
+	});
+
 	it("waits for a running async child to write its terminal result", async () => {
 		const importedRoot = root();
 		writeJson(path.join(importedRoot.asyncDir, "status.json"), {

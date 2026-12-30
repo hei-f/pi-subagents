@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, it } from "node:test";
+import { waitForAsyncResultFile } from "../support/async-execution-fixture.ts";
 import { DIRS, type AsyncStatus } from "../../src/shared/types.ts";
 import { createEventBus, events, makeAgent, makeMinimalCtx } from "../support/helpers.ts";
 import { available, createSubagentExecutor, installSingleExecutionHooks, makeExecutor, mockPi, readAllCallArgs, tempDir } from "../support/single-execution-fixture.ts";
@@ -16,7 +17,7 @@ function text(result: { content: Array<{ type: string; text?: string }> }): stri
 
 async function readStatusUntil(statusPath: string, done: (status: AsyncStatus) => boolean): Promise<AsyncStatus | undefined> {
 	let status: AsyncStatus | undefined;
-	for (let attempt = 0; attempt < 250; attempt += 1) {
+	for (let attempt = 0; attempt < 750; attempt += 1) {
 		if (fs.existsSync(statusPath)) status = JSON.parse(fs.readFileSync(statusPath, "utf8")) as AsyncStatus;
 		if (status && done(status)) break;
 		await new Promise((resolve) => setTimeout(resolve, 20));
@@ -39,13 +40,13 @@ describe("structured chain/tasks workflows", { skip: !available || !createSubage
 				{ agent: "planner", task: "Plan from {previous}" },
 				{ agent: "writer", task: "Write {previous} using {outputs.scan} for {task}" },
 			],
-			async: false,
 			chatProgress: "off",
 		}, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
 		assert.equal(result.isError, undefined, text(result));
 		assert.equal(result.details.mode, "workflow");
-		assert.equal(result.details.workflow?.resource?.name, "chain");
-		assert.deepEqual(result.details.workflow?.value, {
+		const payload = JSON.parse(fs.readFileSync(await waitForAsyncResultFile(result.details.asyncId!), "utf8"));
+		assert.equal(payload.workflow.resource.name, "chain");
+		assert.deepEqual(payload.workflow.value, {
 			ok: true,
 			children: [
 				{ key: "step-1", agent: "scout", ok: true, output: "SCAN-RESULT" },
@@ -63,10 +64,10 @@ describe("structured chain/tasks workflows", { skip: !available || !createSubage
 		t.mock.method(console, "warn", (message: string) => { warnings.push(message); });
 		const result = await makeExecutor([makeAgent("scout")], DISABLED).executePublic("chain-warn", {
 			chain: [{ agent: "scout", task: "One" }, { agent: "scout" }],
-			async: false,
 			chatProgress: "off",
 		}, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
 		assert.equal(result.isError, undefined, text(result));
+		await waitForAsyncResultFile(result.details.asyncId!);
 		assert.deepEqual(warnings.filter((message) => String(message).includes("dynamic child launches")), []);
 	});
 
@@ -76,31 +77,31 @@ describe("structured chain/tasks workflows", { skip: !available || !createSubage
 		const executor = makeExecutor([makeAgent("scout"), makeAgent("writer")], DISABLED);
 		const result = await executor.executePublic("chain-e2e-fail", {
 			chain: [{ agent: "scout", task: "First step" }, { agent: "writer", task: "Second {previous}" }, { agent: "writer" }],
-			async: false,
 			chatProgress: "off",
 		}, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
-		assert.equal(result.isError, true);
-		assert.match(text(result), /chain stopped at step 2: step-2 \(writer\) failed/);
-		assert.equal(result.details.workflow?.resource?.name, "chain");
-		assert.deepEqual(result.details.results.map((child) => ({ agent: child.agent, ok: child.exitCode === 0 })), [
+		assert.equal(result.isError, undefined, text(result));
+		const payload = JSON.parse(fs.readFileSync(await waitForAsyncResultFile(result.details.asyncId!), "utf8"));
+		assert.equal(payload.workflow.resource.name, "chain");
+		assert.equal(payload.success, false);
+		assert.match(payload.error, /chain stopped at step 2: step-2 \(writer\) failed/);
+		assert.deepEqual(payload.results.map((child: { agent: string; success: boolean }) => ({ agent: child.agent, ok: child.success })), [
 			{ agent: "scout", ok: true },
 			{ agent: "writer", ok: false },
 		]);
-		assert.match(JSON.stringify(result.details.results[0]), /FIRST-OUTPUT/);
+		assert.match(JSON.stringify(payload.results[0]), /FIRST-OUTPUT/);
 		assert.equal(readAllCallArgs().length, 2, "the step after the failure does not launch");
 	});
 
-	it("persists reported progress from a foreground child in an async workflow", async () => {
+	it("persists reported progress from a background child in an async workflow", async () => {
 		const release = path.join(tempDir, "workflow-progress-child-release");
 		fs.rmSync(release, { force: true });
 		mockPi.onCall({ steps: [
 			{ jsonl: [events.toolStart("contact_supervisor", { reason: "progress_update", message: "[1/1] Child progress" }), events.toolResult("contact_supervisor", "Progress recorded")] },
 			{ waitForPath: release, jsonl: [events.assistantMessage("Child complete")] },
 		] });
-		const executor = makeExecutor([makeAgent("scout")], {}, false, undefined, true, new Map(), undefined, undefined, createEventBus(), undefined, undefined, () => {});
+		const executor = makeExecutor([makeAgent("scout")], {}, undefined, true, new Map(), undefined, undefined, createEventBus(), undefined, undefined, () => {});
 		const launch = await executor.executePublic("workflow-child-progress", {
-			workflowScript: 'return await runs.run("child", { agent: "scout", task: "Report progress", async: false, acceptance: false, output: false });',
-			async: true,
+			workflowScript: 'return await runs.run("child", { agent: "scout", task: "Report progress", acceptance: false, output: false });',
 		}, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
 		assert.equal(launch.isError, undefined, text(launch));
 		const asyncDir = launch.details.asyncDir;
@@ -121,11 +122,10 @@ describe("structured chain/tasks workflows", { skip: !available || !createSubage
 	it("records a failed state for an async tasks run with a failed child", async () => {
 		mockPi.onCall({ matchArgIncludes: "Task A", output: "A done" });
 		mockPi.onCall({ matchArgIncludes: "Task B", exitCode: 1, stderr: "B broke" });
-		const executor = makeExecutor([makeAgent("scout")], DISABLED, false, undefined, true, new Map(), undefined, undefined, createEventBus(), undefined, undefined, () => {});
+		const executor = makeExecutor([makeAgent("scout")], DISABLED, undefined, true, new Map(), undefined, undefined, createEventBus(), undefined, undefined, () => {});
 		const launch = await executor.executePublic("tasks-e2e-async", {
 			task: "the request",
 			tasks: [{ agent: "scout", task: "Task A for {task}" }, { agent: "scout", task: "Task B" }],
-			async: true,
 		}, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
 		assert.equal(launch.isError, undefined, text(launch));
 		assert.ok(launch.details.asyncDir);

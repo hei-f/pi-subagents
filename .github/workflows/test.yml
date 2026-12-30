@@ -109,7 +109,7 @@ jobs:
       - name: Focused regressions
         run: node --experimental-strip-types --import ./test/support/isolated-temp-root.mjs --test test/unit/schedule-claim-preservation.test.ts
 
-  native-nested-wait:
+  native-nested-drain:
     strategy:
       matrix:
         os: [macos-latest, windows-latest]
@@ -124,11 +124,11 @@ jobs:
       - run: npm ci --ignore-scripts
       - name: Install native Pi SDK
         run: npm install --prefix "${{ runner.temp }}/native-host" --no-package-lock --ignore-scripts @earendil-works/pi-coding-agent@1.2.0
-      - name: Native nested result consumption
+      - name: Native nested background completion
         env:
           PI_SUBAGENTS_NATIVE_PI_ROOT: ${{ runner.temp }}/native-host/node_modules/@earendil-works/pi-coding-agent
           NODE_DISABLE_COMPILE_CACHE: '1'
-        run: node --experimental-strip-types --import ./test/support/isolated-temp-root.mjs --import ./test/support/native-peer-loader.mjs --test test/integration/nested-async-wait.test.ts
+        run: node --experimental-strip-types --import ./test/support/isolated-temp-root.mjs --import ./test/support/native-peer-loader.mjs --test test/integration/nested-async-drain.test.ts
 
   native-mcp-readiness:
     strategy:

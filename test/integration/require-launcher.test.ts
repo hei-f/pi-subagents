@@ -57,7 +57,7 @@ describe("requireLauncher", { skip: !available ? "pi packages not available" : u
 			const budget = createRunFanoutBudget(`required-launcher-${Date.now().toString(36)}`, 1);
 			try {
 				const refused = await makeAsyncExecutor([selected], { runnerLaunchers, defaultSessionDir: sessionDir })
-					.execute("required-mismatch", { agent: "sandboxed", task: "Work", async: true, requireLauncher, runFanoutBudget: budget }, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
+					.execute("required-mismatch", { agent: "sandboxed", task: "Work", requireLauncher, runFanoutBudget: budget }, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
 				assert.equal(refused.isError, true);
 				assert.match(refused.content[0]?.text ?? "", message);
 				assert.deepEqual(getRunFanoutBudgetSnapshot(budget), { used: 0, limit: 1, remaining: 1 });
@@ -110,13 +110,12 @@ describe("requireLauncher", { skip: !available ? "pi packages not available" : u
 		// runs.run children are refused even though the script passed the field, including a resume child.
 		for (const child of [{ agent: "sandboxed", task: "Work" }, { resume: "no-such-run", task: "Follow up" }]) {
 			const workflow = await executor.executePublic("required-child", {
-				async: false,
 				workflowScript: `try { const child = await runs.run("sandboxed", ${JSON.stringify({ ...child, requireLauncher })}); return child.ok ? "ok" : child.error; } catch (error) { return error.message; }`,
 			}, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
-			assert.match(String(workflow.details?.workflow?.value ?? workflow.content[0]?.text), SHAPE_ERROR, JSON.stringify(child));
+			assert.match(String((await readAsyncPayload(workflow.details.asyncId!)).workflow?.value), SHAPE_ERROR, JSON.stringify(child));
 		}
 		// The internal entry point skips the public shape check; a malformed value is still refused.
-		const malformed = await executor.execute("required-null", { agent: "sandboxed", task: "Work", async: true, requireLauncher: null as never }, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
+		const malformed = await executor.execute("required-null", { agent: "sandboxed", task: "Work", requireLauncher: null as never }, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
 		assert.equal(malformed.isError, true);
 		assert.match(malformed.content[0]?.text ?? "", /requireLauncher must be \{ name, definitionDigest \}/);
 		assert.equal(mockPi.callCount(), 0);
@@ -138,7 +137,7 @@ describe("requireLauncher", { skip: !available ? "pi packages not available" : u
 		const agent = sandboxed();
 		const requireLauncher = { name: "wrap", definitionDigest: agentDefinitionDigest(agent) };
 		mockPi.onCall({ output: "first run" });
-		const launch = await makeAsyncExecutor([agent], { runnerLaunchers }).execute("required-resume-launch", { agent: "sandboxed", task: "Do work", async: true, context: "fork", acceptance: false, requireLauncher }, new AbortController().signal, undefined, ctx);
+		const launch = await makeAsyncExecutor([agent], { runnerLaunchers }).execute("required-resume-launch", { agent: "sandboxed", task: "Do work", context: "fork", acceptance: false, requireLauncher }, new AbortController().signal, undefined, ctx);
 		assert.equal(launch.isError, undefined, launch.content[0]?.text);
 		const sourceId = launch.details.asyncId!;
 		assert.equal((await readAsyncPayload(sourceId)).success, true);

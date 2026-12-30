@@ -5,7 +5,7 @@ import { buildInProcessChildLaunch } from "../../src/runs/shared/child-launch.ts
 import { childSupervisorMetadata, evaluateChildToolDiagnostic, type ChildRuntimeConfig } from "../../src/runs/shared/child-runtime-config.ts";
 import { isSubagentToolName } from "../../src/shared/tool-call.ts";
 
-const NINE = ["subagent", "subagent_agents", "subagent_status", "subagent_steer", "subagent_resume", "subagent_stop", "subagent_wait", "subagent_reply", "subagent_workflow"];
+const EIGHT = ["subagent", "subagent_agents", "subagent_status", "subagent_steer", "subagent_resume", "subagent_stop", "subagent_reply", "subagent_workflow"];
 
 function baseConfig(overrides: Partial<ChildRuntimeConfig> = {}): ChildRuntimeConfig {
 	return { fanoutChild: false, depth: 1, fast: false, ...overrides };
@@ -39,9 +39,8 @@ describe("child runtime config", () => {
 		assert.deepEqual(createChildHooks(baseConfig({ fanoutChild: true })).map((hook) => hook.name), ["pi-subagents:prompt-runtime", "pi-subagents:fanout-child", "pi-subagents:prompt-boundary"]);
 	});
 
-	it("gives a fanout child the nine subagent tools and any other child subagent_wait alone, declared the same in both", async () => {
-		const waitDeclarations: unknown[] = [];
-		for (const [tools, expected] of [[["subagent", "contact_supervisor"], NINE], [["contact_supervisor"], ["subagent_wait"]]]) {
+	it("registers the eight subagent tools for fanout children only", async () => {
+		for (const [tools, expected] of [[["subagent", "contact_supervisor"], EIGHT], [["contact_supervisor"], []]]) {
 			const launch = buildInProcessChildLaunch({
 				host: "parent", cwd: process.cwd(), childAgentName: "coordinator", childIndex: 0,
 				sessionEnabled: false, tools, runId: "registration", parentSessionId: "root-A",
@@ -53,14 +52,11 @@ describe("child runtime config", () => {
 			try {
 				for (const handler of pi.handlers.get("session_start") ?? []) await handler({}, ctx);
 				assert.deepEqual(pi.tools.map((tool) => tool.name).filter(isSubagentToolName), expected);
-				const wait = pi.tools.find((tool) => tool.name === "subagent_wait") as unknown as { description: string; parameters: unknown };
-				waitDeclarations.push({ description: wait.description, parameters: JSON.parse(JSON.stringify(wait.parameters)) });
-				assert.deepEqual(launch.session.tools, tools.includes("subagent") ? [...NINE, "contact_supervisor"] : tools, "the literal subagent stands for the nine tools in the allowlist");
+				assert.deepEqual(launch.session.tools, tools.includes("subagent") ? [...EIGHT, "contact_supervisor"] : tools, "the literal subagent stands for the eight tools in the allowlist");
 			} finally {
 				for (const handler of pi.handlers.get("session_shutdown") ?? []) await handler({}, ctx);
 			}
 		}
-		assert.deepEqual(waitDeclarations[0], waitDeclarations[1]);
 	});
 
 	it("hooks read the config object", async () => {
@@ -79,7 +75,7 @@ describe("child runtime config", () => {
 		for (const hook of createChildHooks(config)) hook.factory(pi.api as never);
 
 		assert.throws(() => { for (const handler of pi.handlers.get("agent_start") ?? []) handler({}); }, /Agent 'config-agent' requested unavailable child tools: fixture_search/);
-		assert.deepEqual(diagnostics, [{ agent: "config-agent", required: ["read", "fixture_search"], available: ["read", "subagent_wait", "structured_output"], missing: ["fixture_search"] }]);
+		assert.deepEqual(diagnostics, [{ agent: "config-agent", required: ["read", "fixture_search"], available: ["read", "structured_output"], missing: ["fixture_search"] }]);
 
 		const structured = pi.tools.find((tool) => tool.name === "structured_output") as { execute: (id: string, params: { value: unknown }) => Promise<unknown> } | undefined;
 		assert.ok(structured, "structured_output tool registered from config");

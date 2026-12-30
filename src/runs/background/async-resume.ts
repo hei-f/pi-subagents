@@ -461,8 +461,12 @@ export function readAsyncRecoveryDescriptor(runsRoot: string, runId: string): St
 		if (!parsed.controlConfig || typeof parsed.controlConfig !== "object" || Array.isArray(parsed.controlConfig)) throw new Error(`Invalid async recovery descriptor '${descriptorPath}': controlConfig must be an object.`);
 		const control = parsed.controlConfig as Record<string, unknown>;
 		if (typeof control.enabled !== "boolean") throw new Error(`Invalid async recovery descriptor '${descriptorPath}': controlConfig.enabled must be a boolean.`);
-		for (const field of ["needsAttentionAfterMs", "activeNoticeAfterMs", "failedToolAttemptsBeforeAttention"] as const) {
+		if (!Number.isInteger(control.needsAttentionAfterMs) || (control.needsAttentionAfterMs as number) < 0) throw new Error(`Invalid async recovery descriptor '${descriptorPath}': controlConfig.needsAttentionAfterMs must be a non-negative integer.`);
+		for (const field of ["activeNoticeAfterMs", "failedToolAttemptsBeforeAttention"] as const) {
 			if (!Number.isInteger(control[field]) || (control[field] as number) < 1) throw new Error(`Invalid async recovery descriptor '${descriptorPath}': controlConfig.${field} must be a positive integer.`);
+		}
+		for (const field of ["openToolAfterMs", "checkInAfterMs"] as const) {
+			if (control[field] !== undefined && (!Number.isInteger(control[field]) || (control[field] as number) < 0)) throw new Error(`Invalid async recovery descriptor '${descriptorPath}': controlConfig.${field} must be a non-negative integer.`);
 		}
 		for (const field of ["activeNoticeAfterTurns", "activeNoticeAfterTokens"] as const) {
 			if (control[field] !== undefined && (!Number.isInteger(control[field]) || (control[field] as number) < 1)) throw new Error(`Invalid async recovery descriptor '${descriptorPath}': controlConfig.${field} must be a positive integer.`);

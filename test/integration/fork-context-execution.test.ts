@@ -145,7 +145,6 @@ describe("fork context execution wiring", { skip: !available ? "subagent executo
 			},
 			state: makeState(tempDir),
 			config,
-			asyncByDefault: false,
 			tempArtifactsDir: tempDir,
 			getSubagentSessionRoot: () => tempDir,
 			expandTilde: (p: string) => p,

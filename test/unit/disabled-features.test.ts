@@ -49,7 +49,6 @@ function createExecutor(config: ExtensionConfig) {
 		pi: { events: { emit() {}, on() { return () => {}; } }, getSessionName() { return "parent"; } } as never,
 		state: createChildSafeState(),
 		config: { maxSubagentDepth: 2, control: {}, intercomBridge: {}, ...config } as never,
-		asyncByDefault: false,
 		tempArtifactsDir: os.tmpdir(),
 		getSubagentSessionRoot: () => os.tmpdir(),
 		expandTilde: (value) => value,
@@ -118,7 +117,6 @@ describe("disabled feature execution boundaries", () => {
 				{
 					// A non-literal agent skips static agent validation and reaches launch admission.
 					workflowScript: `const agent = "worker"; return await runs.all([{ key: "local", agent, task: "scan" }, { key: "remote", agent, task: "scan", machine: "box" }]);`,
-					async: false,
 					chatProgress: "off",
 				},
 				new AbortController().signal,
@@ -126,8 +124,17 @@ describe("disabled feature execution boundaries", () => {
 				ctx(root),
 			);
 			// runs.all admits the batch together, so neither child launches.
+			assert.notEqual(result.isError, true, resultText(result));
+			const statusFile = path.join(result.details.asyncDir!, "status.json");
+			const deadline = Date.now() + 15_000;
+			let status: { state: string; workflow?: { value: unknown } };
+			do {
+				assert.ok(Date.now() < deadline, "workflow did not complete");
+				await new Promise(resolve => setTimeout(resolve, 25));
+				status = JSON.parse(fs.readFileSync(statusFile, "utf8"));
+			} while (status.state === "running");
 			const error = `workflow child 'remote' option 'machine' is disabled by config disabledFeatures "external-machines".`;
-			assert.deepEqual((result.details.workflow?.value as Array<{ key: string; ok: boolean; error?: string }>).map(({ key, ok, error }) => ({ key, ok, error })), [
+			assert.deepEqual((status.workflow?.value as Array<{ key: string; ok: boolean; error?: string }>).map(({ key, ok, error }) => ({ key, ok, error })), [
 				{ key: "local", ok: false, error },
 				{ key: "remote", ok: false, error },
 			]);

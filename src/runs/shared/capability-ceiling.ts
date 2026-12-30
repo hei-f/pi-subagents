@@ -148,7 +148,7 @@ export function intersectSubagentCapabilityCeilings(...ceilings: Array<ResolvedS
 	const intersectLists = (field: "allowedTools" | "allowedAgents"): string[] | undefined => {
 		const definedLists = active.filter((ceiling) => ceiling[field] !== undefined).map((ceiling) => new Set(ceiling[field]));
 		if (definedLists.length === 0) return undefined;
-		// In a tool ceiling, `subagent` allows all nine subagent tools, so it also meets a ceiling that names one of them.
+		// In a tool ceiling, `subagent` allows all eight subagent tools, so it also meets a ceiling that names one of them.
 		const allows = (list: Set<string>, entry: string) => list.has(entry) || (field === "allowedTools" && SUBAGENT_TOOL_NAMES.has(entry) && list.has("subagent"));
 		return [...new Set(definedLists.flatMap((list) => [...list]))].filter((entry) => definedLists.every((list) => allows(list, entry))).sort();
 	};

@@ -34,8 +34,8 @@ describe("subagent capability ceiling", () => {
 
 	it("keeps one subagent tool when another ceiling allows them all through subagent", () => {
 		const all = { version: 1 as const, allowedTools: ["read", "subagent"], denyExtensions: false, sources: ["a"] };
-		const waitOnly = { version: 1 as const, allowedTools: ["read", "subagent_wait"], denyExtensions: false, sources: ["b"] };
-		assert.deepEqual(intersectSubagentCapabilityCeilings(all, waitOnly)?.allowedTools, ["read", "subagent_wait"]);
+		const statusOnly = { version: 1 as const, allowedTools: ["read", "subagent_status"], denyExtensions: false, sources: ["b"] };
+		assert.deepEqual(intersectSubagentCapabilityCeilings(all, statusOnly)?.allowedTools, ["read", "subagent_status"]);
 		assert.deepEqual(intersectSubagentCapabilityCeilings(all, all)?.allowedTools, ["read", "subagent"]);
 	});
 

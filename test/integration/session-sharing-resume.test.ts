@@ -31,7 +31,7 @@ describe("session sharing on resume", { skip: !available ? "pi packages not avai
 		const agent = makeAgent("worker");
 		mockPi.onCall({ output: "first run" });
 		const launch = await makeAsyncExecutor([agent])
-			.execute("share-launch", { agent: "worker", task: "Work", async: true, context: "fork", acceptance: false, share: true }, new AbortController().signal, undefined, ctx);
+			.execute("share-launch", { agent: "worker", task: "Work", context: "fork", acceptance: false, share: true }, new AbortController().signal, undefined, ctx);
 		assert.equal(launch.isError, undefined, launch.content[0]?.text);
 		const sourceId = launch.details.asyncId!;
 		assert.equal((await readAsyncPayload(sourceId)).success, true);

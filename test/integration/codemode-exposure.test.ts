@@ -81,8 +81,8 @@ try { await tools.subagent_launch({ workflowRunId: "forged", key: "sneak", agent
 return JSON.stringify(out);`),
 			() => script(`return JSON.stringify(await tools.subagent_workflow({ script: 'return await runs.run("one", { agent: "foreground-probe", task: "From a workflow", label: "Probe once" });' }));`),
 			() => fauxAssistantMessage("Done."),
-		], { "foreground-probe": "---\nname: foreground-probe\ndescription: Defaults to foreground\nasync: false\n---\nProbe.\n" });
-		assert.ok(declared.includes("subagent") && declared.includes("subagent_wait") && declared.includes("codemode"), declared.join(", "));
+		], { "foreground-probe": "---\nname: foreground-probe\ndescription: Background probe\n---\nProbe.\n" });
+		assert.ok(declared.includes("subagent") && !declared.includes("subagent_wait") && declared.includes("codemode"), declared.join(", "));
 		const output = (text: string) => { assert.match(text, /Output:\n\n/, text); return JSON.parse(text.split("Output:\n\n")[1]!); };
 		const [first, second, third] = toolResults(messages);
 		const { launched, status } = output(first!.text) as { launched: { runIds: string[]; background: boolean; text: string }; status: string };
@@ -92,9 +92,9 @@ return JSON.stringify(out);`),
 		assert.equal(launched.background, true);
 		assert.match(status, new RegExp(`${id}`), "the id from runIds reaches subagent_status");
 		const refused = output(second!.text) as Record<string, unknown>;
-		assert.match(String(refused.wait), /subagent_wait/, "subagent_wait is model-only, so a script cannot call it");
+		assert.match(String(refused.wait), /subagent_wait/, "subagent_wait is removed, so a script cannot call it");
 		assert.notEqual(refused.wait, "ran");
-		assert.match(String(refused.foreground), /^subagent launches from a codemode script must be async: omit async or pass async:true/);
+		assert.notEqual(refused.foreground, "ran");
 		assert.equal(refused.replyBlock, "subagent_workflow reads a ```js block from the reply, which a codemode script has none of. Pass the script source as script, or a path as file.");
 		assert.ok((refused.found as string[]).includes("subagent_launch"), JSON.stringify(refused.found));
 		assert.match(String(refused.launch), /subagent_launch: only pi-subagents calls this tool.*a direct call is refused and starts nothing/);

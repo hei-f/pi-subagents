@@ -10,7 +10,6 @@ it("does not notify a dynamic launch count when a workflow launches", async () =
 		pi: { events: { emit() {}, on() { return () => {}; } }, getSessionName() { return "parent"; } } as never,
 		state: createChildSafeState(),
 		config: { maxSubagentDepth: 2, control: {}, intercomBridge: {} } as never,
-		asyncByDefault: false,
 		tempArtifactsDir: os.tmpdir(),
 		getSubagentSessionRoot: () => os.tmpdir(),
 		expandTilde: (value) => value,

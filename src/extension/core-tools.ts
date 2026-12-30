@@ -1,6 +1,6 @@
 import { Type } from "typebox";
 import type { AgentToolResult } from "@earendil-works/pi-agent-core";
-import { getCurrentTools } from "@earendil-works/pi-ai";
+import { getInitialSystemMessage, type TranscriptMessages } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { AgentConfig } from "../agents/agents.ts";
 import type { SubagentParamsLike } from "../runs/foreground/subagent-executor.ts";
@@ -12,7 +12,7 @@ import { FILL_IN, SUBAGENT_TOOL_NAMES, toolCall } from "../shared/tool-call.ts";
 import type { Details } from "../shared/types.ts";
 import { scriptPath, str, strict, type Front } from "./typed-tools.ts";
 
-// The nine tools a session launches and manages child agents with. A fork child sends its parent's
+// The eight tools a session launches and manages child agents with. A fork child sends its parent's
 // declarations, so parent and children register these definitions unchanged.
 
 const bool = (description?: string) => Type.Optional(Type.Boolean(description ? { description } : {}));
@@ -34,7 +34,6 @@ const LAUNCH = strict({
 	output: Type.Optional(Type.Union([Type.String(), Type.Boolean()], { description: "Report file; false: none" })),
 	label: childLabel,
 	timeoutMs,
-	async: bool("Omit: runs in the background. false: waits for the result here (not from codemode scripts)"),
 	options: object("Rare launch fields: docs/tool-reference.md"),
 });
 
@@ -58,7 +57,7 @@ function checkOptions(tool: string, options: unknown, valid: readonly string[]):
 	throw new Error(`${tool}: ${hints.join(" ")} Valid options: ${[...valid].sort().join(", ")}.`);
 }
 
-const ACTION_REFUSAL = "subagent: action was replaced by tools of its own: subagent_agents, subagent_status, subagent_steer, subagent_resume, subagent_stop, subagent_wait (not from scripts), subagent_reply.";
+const ACTION_REFUSAL = "subagent: action was replaced by tools of its own: subagent_agents, subagent_status, subagent_steer, subagent_resume, subagent_stop, subagent_reply.";
 
 // What a codemode script receives from a launch: the run ids as data, so it needs no regex over the text.
 const LAUNCH_RESULT = strict({ runIds: Type.Array(Type.String()), background: Type.Boolean(), text: Type.String() });
@@ -79,20 +78,26 @@ const NO_CHILD_REFUSAL = `${NO_CHILD}; run a workflow script, or this reply's \`
 const NO_CHILD_STRUCTURED_REFUSAL = `${NO_CHILD}, or steps in order as options.chain.`;
 
 /**
- * The subagent tools a codemode script calls in place of the model: the declared ones of the nine but
- * `subagent` and `subagent_wait`, which scripts cannot call. None unless codemode and `subagent` are
+ * Codemode scripts can call the other seven tools without separate model declarations. None unless codemode and `subagent` are
  * declared. The rarely used tools are not among them: scripts refuse `subagent_refine` and the actions
  * the user has to confirm, so the model keeps tool_search and its direct calls to reach those.
  */
 export function scriptOnlyTools(declared: readonly string[]): string[] {
 	if (!declared.includes("codemode") || !declared.includes("subagent")) return [];
-	return declared.filter((name) => name !== "subagent" && name !== "subagent_wait" && SUBAGENT_TOOL_NAMES.has(name));
+	return declared.filter((name) => name !== "subagent" && SUBAGENT_TOOL_NAMES.has(name));
 }
 
-/** How every version of the hint ends; a declared `subagent_wait` ending with it shows the session left the other tools out. */
-export const SCRIPT_ONLY_HINT_END = "describeTool(name) shows a tool's fields, searchTools finds one by task (\"schedule\").";
+/** Codemode may replace the launch description after this hook. Read the first declaration instead. */
+export function startedWithCodemode(messages: TranscriptMessages): boolean | undefined {
+	const initial = getInitialSystemMessage(messages)?.toolsAdded;
+	return initial?.some((tool) => tool.name === "subagent")
+		? initial.some((tool) => tool.name === "codemode")
+		: undefined;
+}
 
-/** Ends `subagent_wait`'s description while the other tools are left out, so the model knows how to reach them. */
+const SCRIPT_ONLY_HINT_END = "describeTool(name) shows a tool's fields, searchTools finds one by task (\"schedule\").";
+
+/** Ends `subagent`'s description while the other tools are left out, so the model knows how to reach them. */
 function scriptOnlyHint(hidden: readonly string[]): string {
 	const workflow = hidden.includes("subagent_workflow") ? ", subagent_workflow (workflow scripts)" : "";
 	return `Scripts call subagent_status({id}), subagent_stop({ids})${workflow} and the other subagent_* tools; ${SCRIPT_ONLY_HINT_END}`;
@@ -100,7 +105,7 @@ function scriptOnlyHint(hidden: readonly string[]): string {
 
 /**
  * Leaves the `scriptOnlyTools` declarations out of a session's requests when codemode is active at
- * its first request, and ends `subagent_wait`'s description with the hint meanwhile. The choice holds
+ * its first request, and ends `subagent`'s description with the hint meanwhile. The choice holds
  * for the session: codemode turning on later keeps every tool declared, since leaving them out then
  * would re-send the conversation without its prompt cache. A reloaded or resumed session keeps the
  * choice its transcript shows. Without codemode declared, nothing is left out, since nothing else
@@ -112,14 +117,13 @@ export function scriptOnlyLoadout(pi: ExtensionAPI): NonNullable<Front["prepareL
 	let codemodeAtStart: boolean | undefined;
 	pi.on("before_agent_start", (_event, ctx) => {
 		if (codemodeAtStart !== undefined) return;
-		const wait = getCurrentTools(ctx.sessionManager.buildSessionProjection().messages).find((tool) => tool.name === "subagent_wait");
-		codemodeAtStart = wait ? wait.description.endsWith(SCRIPT_ONLY_HINT_END) : pi.getActiveTools().includes("codemode");
+		codemodeAtStart = startedWithCodemode(ctx.sessionManager.buildSessionProjection().messages) ?? pi.getActiveTools().includes("codemode");
 	});
 	return (loadout) => {
 		const hidden = codemodeAtStart === false ? [] : scriptOnlyTools(loadout.declared.map((tool) => tool.name));
 		if (hidden.length === 0) return undefined;
-		const wait = loadout.declared.find((tool) => tool.name === "subagent_wait");
-		return { hiddenDeclarations: hidden, ...(wait ? { descriptions: { subagent_wait: `${wait.description} ${scriptOnlyHint(hidden)}` } } : {}) };
+		const launch = loadout.declared.find((tool) => tool.name === "subagent");
+		return { hiddenDeclarations: hidden, ...(launch ? { descriptions: { subagent: `${launch.description} ${scriptOnlyHint(hidden)}` } } : {}) };
 	};
 }
 
@@ -130,15 +134,6 @@ export interface CoreToolOptions {
 	/** Changes what requests declare while `subagent` is active (`scriptOnlyLoadout`). */
 	prepareLoadout?: Front["prepareLoadout"];
 }
-
-/** The one tool a child that cannot launch runs gets: waiting for its own background work. */
-export const WAIT_FRONT: Front = {
-	name: "subagent_wait",
-	description: "Block until runs finish; only when this turn needs the result.",
-	parameters: strict({ id: str(), all: bool(), nonBlocking: bool(), stopOnAttention: bool(), timeoutMs }),
-	exposure: "model-only",
-	call: (params) => ({ action: "wait", ...params }),
-};
 
 function rejectMixedBatch(agent: unknown, task: unknown): void {
 	const hasAgent = agent !== undefined && agent !== null;
@@ -151,7 +146,7 @@ function rejectMixedBatch(agent: unknown, task: unknown): void {
 function launchFront(options: CoreToolOptions, scripts: boolean): Front {
 	return {
 		name: "subagent",
-		description: "Start child agents: one with agent and task, several in parallel with tasks. A background run wakes you when it finishes.",
+		description: "Start child agents: one with agent and task, several in parallel with tasks. Runs start in the background and wake the parent session when finished.",
 		parameters: LAUNCH,
 		exposure: "direct",
 		outputSchema: LAUNCH_RESULT,
@@ -189,7 +184,6 @@ const WORKFLOW: Front = {
 		args: object(),
 		cwd: str(),
 		worktree: bool(),
-		async: bool(),
 		validate: bool(),
 		options: object(),
 	}),
@@ -214,7 +208,7 @@ const WORKFLOW: Front = {
 	},
 };
 
-/** The nine tools, without subagent_workflow when workflow scripts are disabled. */
+/** The eight tools, without subagent_workflow when workflow scripts are disabled. */
 export function coreFronts(options: CoreToolOptions = {}): Front[] {
 	const scripts = !options.disabled?.features.has("workflow-scripts");
 	const fronts: Front[] = [
@@ -266,7 +260,6 @@ export function coreFronts(options: CoreToolOptions = {}): Front[] {
 				return { action: interrupt === true ? "interrupt" : "stop", ...rest, id: list.length === 1 ? list[0] : list };
 			},
 		},
-		WAIT_FRONT,
 		{
 			name: "subagent_reply",
 			description: "Answer a child's question; replyTo is the id from the notice or subagent_status.",
@@ -294,15 +287,12 @@ export interface LaunchFacts {
 	fork?: { sessionBytes: number; folder: string; freeBytes?: number };
 }
 
-export const CHILD_LAUNCH_FACT = "Its result does not wake you: collect it with subagent_wait before you finish.";
+export const CHILD_LAUNCH_FACT = "Its result does not wake you. Check subagent_status for the result before you finish.";
 
 /** Ends the error reply of a background launch whose run could not be created or whose runner could not start. */
 const FAILED_START_FACT = "Retry the same call once; if it fails again, report this error and the run's state to the user, since doing the work another way needs their approval.";
 
-/**
- * Only where nothing ran (`startFailed`): a foreground run, a workflow among them, may have finished
- * work before it failed, and a retry would repeat it. A refused call does not carry it either.
- */
+/** Only suggest retrying if the runner never started. */
 function failedStartFacts(result: AgentToolResult<Details>): string[] {
 	return result.details.startFailed === true ? [FAILED_START_FACT] : [];
 }
@@ -342,14 +332,7 @@ export function forkedReviewer(request: SubagentParamsLike, find: (launched: Lau
 /** The fact lines a `subagent` launch reply ends with. */
 export function launchFacts(result: AgentToolResult<Details>, facts: LaunchFacts): string[] {
 	const lines: string[] = [];
-	const details = result.details;
-	if (details.mode === "single" && details.runId && details.asyncId === undefined && !details.results.some((run) => run.detached)) {
-		const id = details.runId.slice(0, 8);
-		const state = details.results.some((run) => run.interrupted) ? "paused" : "done";
-		lines.push(`Run ${id} is ${state}. To continue it: ${toolCall("subagent_resume", { id, message: FILL_IN })}`);
-	} else if (facts.child) {
-		lines.push(CHILD_LAUNCH_FACT);
-	}
+	if (facts.child) lines.push(CHILD_LAUNCH_FACT);
 	if (facts.fork) lines.push(forkNote(facts.fork));
 	if (facts.forkedReviewer) lines.push(`⚠ ${facts.forkedReviewer} reviews from a fork; reviewers usually work better with fresh context, since a fork inherits the conversation it should judge.`);
 	if (facts.liveRunsInCwd && facts.liveRunsInCwd.runs.length > 0) {

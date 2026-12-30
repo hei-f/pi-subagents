@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { keyText, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Key, matchesKey, truncateToWidth, type Component, type KeyId, type TUI } from "@earendil-works/pi-tui";
+import { Key, matchesKey, truncateToWidth, type Component, type TUI } from "@earendil-works/pi-tui";
 import { discoverAgentSnapshot, discoverAgents, findBlockingAgentDiagnostic, formatUnknownAgentError, resolveAgentName, unknownAgentDiagnosticContext, type AgentConfig, type AgentDiscoveryDiagnostic, type AgentScope, type UnknownAgentDiagnosticContext } from "../agents/agents.ts";
 import { listRuntimeAgentConfigs, mergeRuntimeAgents } from "../agents/runtime-agent-registry.ts";
 import { resolveExistingReadPaths } from "../shared/settings.ts";
@@ -87,17 +87,11 @@ const parseAgentToken = (token: string): { name: string; config: InlineConfig } 
 	return { name: token.slice(0, bracket), config: parseInlineConfig(token.slice(bracket + 1, end !== -1 ? end : undefined)) };
 };
 
-const extractExecutionFlags = (rawArgs: string): { args: string; bg: boolean; fork: boolean } => {
+const extractExecutionFlags = (rawArgs: string): { args: string; fork: boolean } => {
 	let args = rawArgs.trim();
-	let bg = false;
 	let fork = false;
 
 	while (true) {
-		if (args.endsWith(" --bg") || args === "--bg") {
-			bg = true;
-			args = args === "--bg" ? "" : args.slice(0, -5).trim();
-			continue;
-		}
 		if (args.endsWith(" --fork") || args === "--fork") {
 			fork = true;
 			args = args === "--fork" ? "" : args.slice(0, -7).trim();
@@ -106,7 +100,7 @@ const extractExecutionFlags = (rawArgs: string): { args: string; bg: boolean; fo
 		break;
 	}
 
-	return { args, bg, fork };
+	return { args, fork };
 };
 
 function discoverSlashAgents(pi: ExtensionAPI, cwd: string, scope: AgentScope): { agents: AgentConfig[]; agentDiagnostics?: AgentDiscoveryDiagnostic[]; unknownAgentDiagnosticContext: UnknownAgentDiagnosticContext } {
@@ -238,21 +232,6 @@ function stopPickerTargets(targets: StopSelectorTarget[]): StopPickerTarget[] {
 	const ids = targets.filter((target) => target.kind === "async").map((target) => target.id);
 	if (ids.length < 2) return targets;
 	return [{ kind: "all", ids, label: `${ids.length} async runs`, detail: ids.join(", "), actionLabel: "stop all" }, ...targets];
-}
-
-function selectForegroundDetachControl(state: SubagentState, requested: string) {
-	const controls = [...state.foregroundControls.values()];
-	if (requested) {
-		const matches = controls.filter((control) => control.runId === requested || control.runId.startsWith(requested));
-		if (matches.length > 1) throw new Error(`Ambiguous foreground run id prefix '${requested}' matched: ${matches.map((control) => control.runId).join(", ")}. Provide a longer id.`);
-		return matches[0];
-	}
-	const singleControls = controls.filter((control) => control.mode === "single");
-	if (state.lastForegroundControlId) {
-		const latest = state.foregroundControls.get(state.lastForegroundControlId);
-		if (latest?.mode === "single") return latest;
-	}
-	return singleControls.sort((left, right) => right.updatedAt - left.updatedAt)[0];
 }
 
 class SubagentsStopSelector implements Component {
@@ -610,7 +589,6 @@ export function registerSlashCommands(
 	state: SubagentState,
 	options: {
 		fleetKeybindings?: FleetKeybindingsConfig;
-		foregroundDetachShortcut?: string;
 		/** disabledFeatures "workflow-scripts": /run launches its one child directly instead of through a script. */
 		workflowScriptsDisabled?: boolean;
 	} = {},
@@ -654,13 +632,13 @@ export function registerSlashCommands(
 	});
 
 	pi.registerCommand("run", {
-		description: "Run one subagent through a workflow script: /run agent[output=file] [task] [--bg] [--fork]",
+		description: "Run one subagent through a workflow script: /run agent[output=file] [task] [--fork]",
 		getArgumentCompletions: makeAgentCompletions(pi, state),
 		handler: async (args, ctx) => {
-			const { args: cleanedArgs, bg, fork } = extractExecutionFlags(args);
+			const { args: cleanedArgs, fork } = extractExecutionFlags(args);
 			const input = cleanedArgs.trim();
 			const firstSpace = input.indexOf(" ");
-			if (!input) { ctx.ui.notify("Usage: /run <agent> [task] [--bg] [--fork]", "error"); return; }
+			if (!input) { ctx.ui.notify("Usage: /run <agent> [task] [--fork]", "error"); return; }
 			const { name: agentName, config: inline } = parseAgentToken(firstSpace === -1 ? input : input.slice(0, firstSpace));
 			const task = firstSpace === -1 ? "" : input.slice(firstSpace + 1).trim();
 
@@ -687,7 +665,7 @@ export function registerSlashCommands(
 			if (inline.skill !== undefined) child.skill = inline.skill;
 			if (inline.model) child.model = inline.model;
 			if (fork) child.context = "fork";
-			launchCommand(ctx, options.workflowScriptsDisabled ? { ...child, async: bg } : { workflowScript: slashRunWorkflowScript("run", child), async: bg });
+			launchCommand(ctx, options.workflowScriptsDisabled ? child : { workflowScript: slashRunWorkflowScript("run", child) });
 		},
 	});
 
@@ -754,42 +732,6 @@ export function registerSlashCommands(
 		description: "Open the live subagent fleet inspector",
 		handler: async (_args, ctx) => showFleet(ctx),
 	});
-
-	const detachForegroundRun = (args: string, ctx: ExtensionContext): void => {
-		const id = args.trim();
-		let control: ReturnType<typeof selectForegroundDetachControl>;
-		try {
-			control = selectForegroundDetachControl(state, id);
-		} catch (error) {
-			ctx.ui.notify(error instanceof Error ? error.message : String(error), "error");
-			return;
-		}
-		if (!control) {
-			ctx.ui.notify(id ? `No active foreground run found for '${id}'.` : "No active foreground single-subagent run to detach.", "info");
-			return;
-		}
-		if (control.mode !== "single") {
-			ctx.ui.notify("/subagents-detach currently supports single-subagent runs only.", "error");
-			return;
-		}
-		if (!control.detach?.()) {
-			ctx.ui.notify(`Foreground run ${control.runId} is not currently detachable.`, "info");
-			return;
-		}
-		sendSlashText(pi, `Detached foreground run ${control.runId} without terminating its child. Use ${toolCall("subagent_status", { id: control.runId })} or ${toolCall("subagent_wait", { id: control.runId })} to recover the eventual result. This does not daemonize the process or guarantee survival across Pi reload/restart.`);
-	};
-
-	pi.registerCommand("subagents-detach", {
-		description: "Detach the active foreground single-subagent run without terminating it",
-		handler: async (args, ctx) => detachForegroundRun(args, ctx),
-	});
-
-	if (options.foregroundDetachShortcut) {
-		pi.registerShortcut(options.foregroundDetachShortcut as KeyId, {
-			description: "Detach the active foreground subagent and keep it running in the background",
-			handler: async (ctx) => detachForegroundRun("", ctx),
-		});
-	}
 
 	pi.registerCommand("subagents-stop", {
 		description: "Stop a current-session async subagent run, or one child of it with /subagents-stop <run-id> <child-id>",

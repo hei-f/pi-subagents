@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { AgentConfig } from "../../src/agents/agents.ts";
-import { prepareWorkflowLaunchParams, promptAuditRedoParams, resolveRevivalControlConfig, resolveWorkflowChildLocalCwd, sanitizeRunPathSegment } from "../../src/runs/foreground/subagent-executor.ts";
+import { prepareWorkflowLaunchParams, resolveRevivalControlConfig, resolveWorkflowChildLocalCwd, sanitizeRunPathSegment } from "../../src/runs/foreground/subagent-executor.ts";
 import { resolveControlConfig } from "../../src/runs/shared/subagent-control.ts";
 
 describe("workflow launch params", () => {
@@ -32,7 +32,7 @@ describe("workflow launch params", () => {
 		assert.deepEqual(discoverCalls, [workflowCwd]);
 	});
 
-	it("preserves omitted workflow child async defaults and awaits background resolution", () => {
+	it("awaits each background workflow child", () => {
 		assert.deepEqual(
 			prepareWorkflowLaunchParams(
 				{},
@@ -114,42 +114,6 @@ describe("workflow launch params", () => {
 		});
 	});
 
-	it("marks only new async workflow children to preserve live supervisor-detach awaits", () => {
-		// Retained workflow children already use the async result-file await path.
-		assert.equal(prepareWorkflowLaunchParams(
-			{},
-			{ agent: "worker", task: "Run" },
-			"workflow-run",
-			"run",
-			{ awaitDetachedChild: true },
-		).workflowAwaitDetached, true);
-		assert.equal(prepareWorkflowLaunchParams(
-			{},
-			{ resume: "retained-run", task: "Continue" },
-			"workflow-run",
-			"resume",
-			{ awaitDetachedChild: true },
-		).workflowAwaitDetached, undefined);
-	});
-
-	it("scrubs the live workflow detach bridge from prompt-audit redo params", () => {
-		const workflowChild = prepareWorkflowLaunchParams(
-			{},
-			{ agent: "worker", task: "Run" },
-			"workflow-run",
-			"run",
-			{ awaitDetachedChild: true },
-		);
-		assert.equal(workflowChild.workflowAwaitDetached, true);
-
-		const redo = promptAuditRedoParams(workflowChild, "Run with narrower guidance");
-		assert.equal(redo.workflowAwaitDetached, undefined);
-		assert.equal(redo.workflowParentRunId, undefined);
-		assert.equal(redo.workflowKey, undefined);
-		assert.equal(redo.async, false);
-		assert.equal(redo.task, "Run with narrower guidance");
-	});
-
 	it("passes an omitted child timeout parent deadline for default resolution", () => {
 		const parentDeadlineAt = Date.now() + 60_000;
 		const params = prepareWorkflowLaunchParams(
@@ -183,76 +147,6 @@ describe("workflow launch params", () => {
 		);
 		assert.equal(maxRuntimeParams.maxRuntimeMs, 90_000);
 		assert.equal(maxRuntimeParams.timeoutMs, undefined);
-	});
-
-	it("preserves explicit async workflow children", () => {
-		assert.deepEqual(
-			prepareWorkflowLaunchParams(
-				{},
-				{ agent: "worker", task: "Run", async: true },
-				"workflow-run",
-				"run",
-			),
-			{
-				agent: "worker",
-				task: "Run",
-				async: true,
-				workflowParentRunId: "workflow-run",
-				workflowKey: "run",
-			},
-		);
-	});
-
-	it("runs omitted external workflow children async while preserving awaited semantics", () => {
-		assert.deepEqual(
-			prepareWorkflowLaunchParams(
-				{},
-				{ agent: "gpt-pro", task: "Check weather" },
-				"workflow-run",
-				"weather",
-				{ externalAsyncRequired: true },
-			),
-			{
-				agent: "gpt-pro",
-				task: "Check weather",
-				async: true,
-				workflowAwaitAsync: true,
-				workflowParentRunId: "workflow-run",
-				workflowKey: "weather",
-			},
-		);
-		assert.deepEqual(
-			prepareWorkflowLaunchParams(
-				{},
-				{ agent: "gpt-pro", task: "Check weather", async: true },
-				"workflow-run",
-				"weather",
-				{ externalAsyncRequired: true },
-			),
-			{
-				agent: "gpt-pro",
-				task: "Check weather",
-				async: true,
-				workflowParentRunId: "workflow-run",
-				workflowKey: "weather",
-			},
-		);
-		assert.deepEqual(
-			prepareWorkflowLaunchParams(
-				{},
-				{ agent: "gpt-pro", task: "Check weather", async: false },
-				"workflow-run",
-				"weather",
-				{ externalAsyncRequired: true },
-			),
-			{
-				agent: "gpt-pro",
-				task: "Check weather",
-				async: false,
-				workflowParentRunId: "workflow-run",
-				workflowKey: "weather",
-			},
-		);
 	});
 
 	it("keeps a bridge override scoped to the target workflow child", () => {

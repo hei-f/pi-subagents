@@ -84,17 +84,16 @@ describe("subagent extension child mode", () => {
 			const theme = { fg(_name, text) { return text; }, bold(text) { return text; } };
 			const row = (tool, args) => tools.get(tool).renderCall(args, theme).text;
 			const rows = [
-				row("subagent_workflow", { async: true }),
+				row("subagent_workflow", {}),
 				row("subagent_workflow", { file: "./ci/sweep.js" }),
 				row("subagent_workflow", { name: "review" }),
 				row("subagent_workflow", { script: "return 1;" }),
 				row("subagent", { agent: "probe", task: "Inspect" }),
-				row("subagent", { tasks: [{ agent: "a", task: "x" }, { agent: "b", task: "y" }], async: true }),
+				row("subagent", { tasks: [{ agent: "a", task: "x" }, { agent: "b", task: "y" }] }),
 				row("subagent_steer", { id: "a1b2c3d4e5f60718", message: "focus" }),
 				row("subagent_status", { id: "a1b2c3d4e5f60718", view: "transcript" }),
 				row("subagent_status", {}),
 				row("subagent_stop", { ids: ["a1b2c3d4e5", "f0e1d2c3b4"], interrupt: true }),
-				row("subagent_wait", { all: true }),
 				row("subagent_reply", { replyTo: "q-12345678-9", message: "yes" }),
 				row("subagent_agents", { agent: "reviewer" }),
 				row("subagent_schedule", { op: "create", name: "nightly", every: "day" }),
@@ -103,8 +102,8 @@ describe("subagent extension child mode", () => {
 				row("subagent_dismiss", { ids: ["a1b2c3d4e5"] }),
 			];
 			const expected = [
-				"subagent_workflow (reply block) [async]", "subagent_workflow ./ci/sweep.js", "subagent_workflow review", "subagent_workflow (script)", "subagent probe", "subagent parallel ×2 [async]",
-				"subagent_steer a1b2c3d4", "subagent_status a1b2c3d4 transcript", "subagent_status", "subagent_stop interrupt a1b2c3d4, f0e1d2c3", "subagent_wait all", "subagent_reply q-123456",
+				"subagent_workflow (reply block)", "subagent_workflow ./ci/sweep.js", "subagent_workflow review", "subagent_workflow (script)", "subagent probe", "subagent parallel ×2",
+				"subagent_steer a1b2c3d4", "subagent_status a1b2c3d4 transcript", "subagent_status", "subagent_stop interrupt a1b2c3d4, f0e1d2c3", "subagent_reply q-123456",
 				"subagent_agents reviewer", "subagent_schedule create nightly", "subagent_mission create Auth refresh", "subagent_spawn_budget +2", "subagent_dismiss a1b2c3d4",
 			];
 			if (JSON.stringify(rows) !== JSON.stringify(expected)) throw new Error("expected " + JSON.stringify(expected) + ", got " + JSON.stringify(rows));
@@ -372,8 +371,8 @@ describe("subagent extension child mode", () => {
 				registerSubagentExtension(fakePi);
 				if (!registeredTool) throw new Error("tool not registered");
 				const theme = { fg(_name, text) { return text; }, bold(text) { return text; } };
-				const call = registeredTool.renderCall({ agent: "worker", async: true }, theme).render(120).map((line) => line.trimEnd());
-				if (call.length !== 1 || call[0] !== "subagentworker[async]") throw new Error("unexpected call row: " + JSON.stringify(call));
+				const call = registeredTool.renderCall({ agent: "worker" }, theme).render(120).map((line) => line.trimEnd());
+				if (call.length !== 1 || call[0] !== "subagentworker") throw new Error("unexpected call row: " + JSON.stringify(call));
 			`;
 			const env = parentToolEnv();
 			env.PI_CODING_AGENT_DIR = agentDir;
@@ -556,7 +555,7 @@ describe("subagent extension child mode", () => {
 			try {
 				const configDir = path.join(agentDir, "extensions", "subagent");
 				fs.mkdirSync(configDir, { recursive: true });
-				fs.writeFileSync(path.join(configDir, "config.json"), JSON.stringify({ foregroundDetachShortcut: "ctrl+alt+d", ...config }), "utf-8");
+				fs.writeFileSync(path.join(configDir, "config.json"), JSON.stringify(config), "utf-8");
 				const output = execFileSync(process.execPath, ["--experimental-strip-types", "--import", "./test/support/register-loader.mjs", "--input-type=module", "--eval", script], { cwd: projectRoot, env: parentToolEnv(agentDir), encoding: "utf-8" });
 				return JSON.parse(output) as { tools: string[]; commands: string[]; shortcuts: string[] };
 			} finally {
@@ -565,96 +564,12 @@ describe("subagent extension child mode", () => {
 		};
 		const defaults = register({});
 		assert.ok(defaults.commands.includes("run") && defaults.commands.includes("subagents-watchdog") && defaults.commands.includes("prompt-workflow"));
-		assert.deepEqual(defaults.shortcuts, ["ctrl+alt+d"]);
+		assert.deepEqual(defaults.shortcuts, []);
 		const disabled = register({ enableSlashCommands: false });
 		assert.deepEqual(disabled.commands, []);
 		assert.deepEqual(disabled.shortcuts, []);
 		assert.deepEqual(disabled.tools, defaults.tools);
 		assert.ok(disabled.tools.includes("subagent"));
-	});
-
-	it("yields the wait action for an owned nested supervisor request", () => {
-		const script = String.raw`
-			import assert from "node:assert/strict";
-			import * as fs from "node:fs";
-			import * as path from "node:path";
-			import registerSubagentExtension from "./index.ts";
-			import { updateActiveRunIndex } from "./src/runs/background/active-run-index.ts";
-			import { ensureSupervisorChannelDir, resolveSupervisorChannelDir } from "./src/intercom/native-supervisor-channel.ts";
-			import { DIRS, INTERCOM_DETACH_REQUEST_EVENT } from "./src/shared/types.ts";
-
-			const handlers = new Map();
-			const eventHandlers = new Map();
-			const events = {
-				on(channel, handler) {
-					eventHandlers.set(channel, [...(eventHandlers.get(channel) ?? []), handler]);
-					return () => eventHandlers.set(channel, (eventHandlers.get(channel) ?? []).filter((candidate) => candidate !== handler));
-				},
-				emit(channel, payload) { for (const handler of eventHandlers.get(channel) ?? []) handler(payload); },
-			};
-			let subagentTool;
-			const fakePi = new Proxy({
-				events,
-				on(channel, handler) { handlers.set(channel, [...(handlers.get(channel) ?? []), handler]); },
-				registerTool(tool) { if (tool.name === "subagent_wait") subagentTool = tool; },
-				registerCommand() {}, registerShortcut() {}, registerMessageRenderer() {}, sendMessage() {}, getSessionName() {},
-			}, { get(target, prop) { return prop in target ? target[prop] : () => undefined; } });
-
-			const runId = "workflow-root-" + crypto.randomUUID();
-			const requestId = "nested-request-" + crypto.randomUUID();
-			const runtimeSessionId = "owner-runtime-" + crypto.randomUUID();
-			const ownerSessionId = "owner-session-" + crypto.randomUUID();
-			const asyncDir = path.join(DIRS.async, runId);
-			const channelDir = resolveSupervisorChannelDir("nested-reviewer-run", "reviewer", 0);
-			const requestFile = path.join(channelDir, "requests", requestId + ".json");
-			const ctx = {
-				cwd: process.cwd(), isIdle() { return false; }, hasUI: false,
-				sessionManager: {
-					getSessionId() { return ownerSessionId; },
-					getSessionFile() { return runtimeSessionId; },
-					getEntries() { return []; },
-					buildContextEntries() { return []; },
-				},
-				modelRegistry: { getAvailable() { return []; } },
-			};
-
-			try {
-				fs.mkdirSync(asyncDir, { recursive: true });
-				fs.writeFileSync(path.join(asyncDir, "status.json"), JSON.stringify({
-					runId, sessionId: runtimeSessionId, mode: "workflow", state: "running",
-					startedAt: Date.now(), lastUpdate: Date.now(), cwd: process.cwd(), pid: process.pid,
-					steps: [{ agent: "worker", status: "running", index: 0 }],
-				}), "utf-8");
-				updateActiveRunIndex(asyncDir, "running");
-				registerSubagentExtension(fakePi);
-				for (const handler of handlers.get("session_start") ?? []) await handler({ reason: "startup" }, ctx);
-				if (!subagentTool) throw new Error("subagent_wait not registered");
-
-				const startedAt = Date.now();
-				const waiting = subagentTool.execute("nested-supervisor", { id: runId, timeoutMs: 1500 }, new AbortController().signal, undefined, ctx);
-				await new Promise((resolve) => setTimeout(resolve, 25));
-				ensureSupervisorChannelDir(channelDir);
-				fs.writeFileSync(requestFile, JSON.stringify({
-					type: "subagent.supervisor.request", id: requestId, createdAt: Date.now(), expiresAt: Date.now() + 60_000,
-					reason: "need_decision", message: "Choose the safe path", expectsReply: true,
-					orchestratorSessionId: ownerSessionId, runId: "nested-reviewer-run", agent: "reviewer", childIndex: 0,
-				}), "utf-8");
-				events.emit(INTERCOM_DETACH_REQUEST_EVENT, { requestId, runId: "nested-reviewer-run", agent: "reviewer", childIndex: 0 });
-
-				const result = await waiting;
-				assert.equal(result.isError, undefined);
-				assert.deepEqual(result.details.wait, {
-					reason: "supervisor_request", timedOut: false, activeRunIds: [runId], activeProviderItems: [],
-				});
-				assert.equal(JSON.parse(fs.readFileSync(path.join(asyncDir, "status.json"), "utf-8")).state, "running");
-				assert.ok(Date.now() - startedAt < 1200, "the wait did not yield promptly");
-			} finally {
-				for (const handler of handlers.get("session_shutdown") ?? []) await handler();
-				fs.rmSync(asyncDir, { recursive: true, force: true });
-				fs.rmSync(channelDir, { recursive: true, force: true });
-			}
-		`;
-		execFileSync(process.execPath, ["--experimental-strip-types", "--import", "./test/support/register-loader.mjs", "--input-type=module", "--eval", script], { cwd: projectRoot, env: parentToolEnv(), stdio: "pipe" });
 	});
 
 	it("does not restore the async widget from tool results when asyncWidget is disabled", () => {
@@ -1475,7 +1390,6 @@ describe("subagent extension child mode", () => {
 				const ctxB = ctxFor(b);
 				await emit(second, "session_start", { reason: "new", previousSessionFile: a }, ctxB);
 				const subagent = (tool, params) => call(second.tools.get(tool), params, ctxB);
-				if (/No active run matched/.test(await subagent("subagent_wait", { id: live, timeoutMs: 200 }))) fail("the wait did not find the replaced session's run");
 				expect(await subagent("subagent_steer", { id: live, message: "check", index: 5 }), /Index 5 is out of range/, "steer");
 				const inherited = await subagent("subagent_status", { id: done });
 				expect(inherited, /Owner: inherited from session '.*a\.jsonl' \(replaced in this process\)\./, "owner line");
@@ -1779,7 +1693,7 @@ describe("subagent extension child mode", () => {
 
 	it("tells the user to restart Pi when the installed version changed after load", () => {
 		const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-subagents-stale-load-"));
-		for (const file of ["index.ts", "package.json", "src/runs/shared/herdr-pi-protocol.ts", "src/shared/package-version.ts"]) {
+		for (const file of ["index.ts", "package.json", "src/runs/shared/herdr-pi-protocol.ts", "src/shared/package-version.ts", "src/shared/acp-managed-root.ts"]) {
 			fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
 			fs.copyFileSync(path.join(projectRoot, file), path.join(root, file));
 		}
@@ -1827,9 +1741,9 @@ describe("subagent extension child mode", () => {
 
 			registerSubagentExtension(makePi("index.ts"));
 			registerFanoutChildSubagentExtension(makePi("fanout-child.ts"), childRuntime);
-			const expected = ["subagent", "subagent_agents", "subagent_status", "subagent_steer", "subagent_resume", "subagent_stop", "subagent_wait", "subagent_reply", "subagent_workflow"];
+			const expected = ["subagent", "subagent_agents", "subagent_status", "subagent_steer", "subagent_resume", "subagent_stop", "subagent_reply", "subagent_workflow"];
 			if (JSON.stringify(registrations) !== JSON.stringify(expected.map((name) => ({ source: "fanout-child.ts", name })))) {
-				throw new Error("expected only fanout-child.ts to register the nine subagent tools, got " + JSON.stringify(registrations));
+				throw new Error("expected only fanout-child.ts to register the eight subagent tools, got " + JSON.stringify(registrations));
 			}
 		`;
 
@@ -1847,7 +1761,7 @@ describe("subagent extension child mode", () => {
 		);
 	});
 
-	it("gives fanout children the nine tools, read-only management, and no way to reach mutating actions", () => {
+	it("gives fanout children the eight tools, read-only management, and no way to reach mutating actions", () => {
 		const script = String.raw`
 			import assert from "node:assert/strict";
 			import registerFanoutChildSubagentExtension from "./src/extension/fanout-child.ts";
@@ -1859,7 +1773,7 @@ describe("subagent extension child mode", () => {
 				getSessionName() { return undefined; },
 			};
 			registerFanoutChildSubagentExtension(fakePi, { fanoutChild: true, depth: 1, fast: false });
-			assert.deepEqual([...tools.keys()], ["subagent", "subagent_agents", "subagent_status", "subagent_steer", "subagent_resume", "subagent_stop", "subagent_wait", "subagent_reply", "subagent_workflow"]);
+			assert.deepEqual([...tools.keys()], ["subagent", "subagent_agents", "subagent_status", "subagent_steer", "subagent_resume", "subagent_stop", "subagent_reply", "subagent_workflow"]);
 			const ctx = {
 				cwd: process.cwd(),
 				isIdle() { return false; }, hasUI: false,
@@ -1872,7 +1786,7 @@ describe("subagent extension child mode", () => {
 			await assert.rejects(tools.get("subagent_status").execute("status-check", {}, new AbortController().signal, undefined, ctx), /Child-safe subagent status requires an id when no foreground run is active/);
 			// Agent edits, refinement and spawn-budget grants have no tool in a child, and the old action shape is refused.
 			for (const action of ["create", "refine", "grant-spawn-budget"]) {
-				assert.throws(() => tools.get("subagent").prepareArguments({ action }), (error) => error.message === "subagent: action was replaced by tools of its own: subagent_agents, subagent_status, subagent_steer, subagent_resume, subagent_stop, subagent_wait (not from scripts), subagent_reply.");
+				assert.throws(() => tools.get("subagent").prepareArguments({ action }), (error) => error.message === "subagent: action was replaced by tools of its own: subagent_agents, subagent_status, subagent_steer, subagent_resume, subagent_stop, subagent_reply.");
 			}
 		`;
 

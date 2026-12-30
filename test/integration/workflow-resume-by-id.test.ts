@@ -23,7 +23,7 @@ describe("resuming a stopped workflow by id", { skip: !available || !createSubag
 
 	const setup = (config: Record<string, unknown> = {}) => {
 		const workflowControllers = new Map<string, AbortController>();
-		const executor = makeExecutor([makeAgent("echo")], config, false, undefined, true, new Map(), workflowControllers, undefined, undefined, undefined, undefined, () => {});
+		const executor = makeExecutor([makeAgent("echo")], config, undefined, true, new Map(), workflowControllers, undefined, undefined, undefined, undefined, () => {});
 		const ctxFor = (sessionId: string) => {
 			const ctx = makeMinimalCtx(tempDir);
 			ctx.sessionManager.getSessionId = () => sessionId;
@@ -32,7 +32,7 @@ describe("resuming a stopped workflow by id", { skip: !available || !createSubag
 		let calls = 0;
 		const call = (params: Record<string, unknown>, sessionId: string) => executor.executePublic(`resume-test-${++calls}-${Date.now()}`, params, new AbortController().signal, undefined, ctxFor(sessionId));
 		const launch = async (params: Record<string, unknown>, sessionId: string) => {
-			const started = await call({ async: true, mission: false, ...params }, sessionId);
+			const started = await call({ mission: false, ...params }, sessionId);
 			assert.equal(started.isError, undefined, text(started));
 			return started.details.asyncId!;
 		};
@@ -57,18 +57,20 @@ describe("resuming a stopped workflow by id", { skip: !available || !createSubag
 		|| (status.workflow?.trace.some((entry) => entry.key === key && entry.state === "started") ?? false);
 	const claimOf = (runId: string) => readWorkflowResumeClaim(path.join(DIRS.async, runId)) ?? {};
 
-	it("relaunches a runtime-replaced workflow once, reusing its finished child", { timeout: 60_000 }, async () => {
+	it("relaunches a runtime-replaced workflow once, reusing its finished child", { timeout: 60_000 }, async (t) => {
 		const nonce = `resume-by-id-${Date.now()}`;
 		const sessionId = `session-${nonce}`;
+		const release = path.join(tempDir, `${nonce}.release`);
+		t.after(() => fs.writeFileSync(release, "go"));
 		const script = `const first = await runs.run("stage1", { agent: "echo", task: "Stage one ${nonce}" }); const second = await runs.run("stage2", { agent: "echo", task: "Stage two ${nonce}" }); return [first.output, second.output];`;
-		const { launch, settled, replaceWhen, resume } = setup();
+		const { launch, settled, waitFor, replaceWhen, resume } = setup();
 		mockPi.onCall({ matchArgIncludes: `Stage one ${nonce}`, output: "stage one done" });
-		mockPi.onCall({ matchArgIncludes: `Stage two ${nonce}`, hangUntilAbort: true });
+		mockPi.onCall({ matchArgIncludes: `Stage two ${nonce}`, waitForPath: release, output: "stage two done" });
 		const sourceId = await launch({ workflowScript: script }, sessionId);
+		await waitFor(sourceId, (status) => Boolean(status.steps?.find((step) => step.workflowKey === "stage2")?.runId) && mockPi.callCount() >= 2);
 		assert.equal((await replaceWhen(sourceId, stageStarted("stage2"))).workflow?.stopCause, "runtime-replaced");
 		const callsBefore = mockPi.callCount();
 
-		mockPi.onCall({ matchArgIncludes: `Stage two ${nonce}`, output: "stage two done" });
 		const resumed = await resume(sourceId, sessionId);
 		assert.equal(resumed.isError, undefined, text(resumed));
 		const newRunId = resumed.details.asyncId!;
@@ -78,10 +80,11 @@ describe("resuming a stopped workflow by id", { skip: !available || !createSubag
 		assert.equal(first.workflow?.reusedFrom, sourceId);
 		assert.deepEqual(first.workflow?.resumeOrigin, { sourceRunId: sourceId, attempt: 0 });
 
+		fs.writeFileSync(release, "go");
 		const done = await settled(newRunId);
 		assert.equal(done.state, "complete", done.error);
 		assert.deepEqual(done.workflow?.value, ["stage one done", "stage two done"]);
-		assert.equal(mockPi.callCount(), callsBefore + 1, "only stage2 launched after the resume");
+		assert.equal(mockPi.callCount(), callsBefore, "the resume reattaches stage2");
 		assert.equal(done.steps?.find((step) => step.workflowKey === "stage1")?.reused, true);
 		assert.deepEqual(done.workflow?.resumeOrigin, { sourceRunId: sourceId, attempt: 0 }, "the origin survives into the terminal status");
 
@@ -112,8 +115,6 @@ describe("resuming a stopped workflow by id", { skip: !available || !createSubag
 		const callsBefore = mockPi.callCount();
 		const budget = await call({ action: "resume", id: sourceId, usageBudget: { tokens: { hard: 1000 } }, skill: ["git"] }, sessionId);
 		assert.equal(text(budget), "Relaunching a stopped workflow does not take options.usageBudget, options.skill: it restarts from the launch the workflow saved. Omit them.");
-		const foreground = await call({ action: "resume", id: sourceId, async: false }, sessionId);
-		assert.match(text(foreground), /does not accept async: false/);
 		assert.deepEqual(fs.readdirSync(path.join(DIRS.async, sourceId)).filter((name) => name.startsWith("resumed-by.")), [], "no claim was taken");
 		assert.equal(mockPi.callCount(), callsBefore);
 	});
@@ -165,7 +166,7 @@ describe("resuming a stopped workflow by id", { skip: !available || !createSubag
 		syncBuiltinESMExports();
 		let failed: Awaited<ReturnType<typeof call>>;
 		try {
-			failed = await call({ async: true, mission: false, workflowScript: script, reuseFrom: sourceId }, sessionId);
+			failed = await call({ mission: false, workflowScript: script, reuseFrom: sourceId }, sessionId);
 		} finally {
 			t.mock.restoreAll();
 			syncBuiltinESMExports();
@@ -179,16 +180,26 @@ describe("resuming a stopped workflow by id", { skip: !available || !createSubag
 		assert.equal((await settled(relaunchId)).state, "complete");
 	});
 
-	it("releases the claim when the relaunch is refused for capacity, so a later resume succeeds", { timeout: 90_000 }, async () => {
+	it("releases the claim when the relaunch is refused for capacity, so a later resume succeeds", { timeout: 90_000 }, async (t) => {
 		const nonce = `resume-capacity-${Date.now()}`;
 		const sessionId = `session-${nonce}`;
 		const release = path.join(tempDir, `${nonce}.release`);
+		const releaseStage = path.join(tempDir, `${nonce}.stage-release`);
+		t.after(() => {
+			fs.writeFileSync(release, "go");
+			fs.writeFileSync(releaseStage, "go");
+		});
 		const script = `await runs.run("stage1", { agent: "echo", task: "Stage one ${nonce}" }); await runs.run("stage2", { agent: "echo", task: "Stage two ${nonce}" }); return "done";`;
 		const { launch, settled, waitFor, replaceWhen, resume } = setup({ maxActiveAsyncRunsPerSession: 1 });
 		mockPi.onCall({ matchArgIncludes: `Stage one ${nonce}`, output: "stage one done" });
-		mockPi.onCall({ matchArgIncludes: `Stage two ${nonce}`, hangUntilAbort: true });
+		mockPi.onCall({ matchArgIncludes: `Stage two ${nonce}`, waitForPath: releaseStage, output: "stage two done" });
 		const sourceId = await launch({ workflowScript: script }, sessionId);
-		await replaceWhen(sourceId, stageStarted("stage2"));
+		const replaced = await replaceWhen(sourceId, stageStarted("stage2"));
+		const stageId = replaced.steps?.find((step) => step.workflowKey === "stage2")?.runId;
+		if (stageId) {
+			fs.writeFileSync(releaseStage, "go");
+			await waitForAsyncState(stageId, (status) => status.state === "complete" && status.processTerminal?.state === "observed", 30_000);
+		}
 
 		// Another workflow holds the session's only slot.
 		mockPi.onCall({ matchArgIncludes: `Blocker ${nonce}`, waitForPath: release, output: "blocker done" });

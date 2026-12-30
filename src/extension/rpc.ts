@@ -559,10 +559,7 @@ function spawnParams(params: unknown, options: RegisterSubagentRpcBridgeOptions)
 	if (normalized.params.action !== undefined) {
 		throw new SubagentRpcError("invalid_params", "RPC spawn does not accept management/control actions. Use status or interrupt RPC methods instead.");
 	}
-	if (input.async === false) {
-		throw new SubagentRpcError("invalid_params", "RPC spawn only supports detached async launches; omit async or set async: true.");
-	}
-	return { ...(normalized.params as SubagentParamsLike), async: true };
+	return normalized.params as SubagentParamsLike;
 }
 
 function steerParams(params: unknown): SubagentParamsLike {

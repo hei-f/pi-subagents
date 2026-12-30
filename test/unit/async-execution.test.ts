@@ -179,7 +179,7 @@ describe("async runner execution", () => {
 
 		const headless = formatAsyncStartedMessage("Async: worker [headless]", false);
 		assert.match(headless, /non-interactive run.*auto-drains current-session subagent work at agent_end/i);
-		assert.match(headless, /use subagent_wait\(\{\}\) only when this turn needs the result/i);
+		assert.match(headless, /Use subagent_status/i);
 		assert.equal(headless.split("\n").length, 3);
 		assert.doesNotMatch(headless, /nonBlocking: true/);
 		assert.doesNotMatch(headless, /By default, return control to the user/i);

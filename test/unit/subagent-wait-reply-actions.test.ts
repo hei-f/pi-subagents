@@ -7,7 +7,6 @@ import { describe, it } from "node:test";
 import { createChildSafeState } from "../../src/extension/fanout-child.ts";
 import { createNativeSupervisorChannel, ensureSupervisorChannelDir, resolveSupervisorChannelDir } from "../../src/intercom/native-supervisor-channel.ts";
 import { ACTIVE_RUN_INDEX_DIR } from "../../src/runs/background/active-run-index.ts";
-import { createWaitExecute } from "../../src/runs/background/wait-tool.ts";
 import { createSubagentExecutor } from "../../src/runs/foreground/subagent-executor.ts";
 import { DIRS } from "../../src/shared/types.ts";
 
@@ -28,13 +27,11 @@ function setup(caller: "parent" | "child" = "parent") {
 		pi,
 		state,
 		config: { maxSubagentDepth: 2, control: {}, intercomBridge: {} } as never,
-		asyncByDefault: true,
 		allowMutatingManagementActions: caller === "parent",
 		tempArtifactsDir: os.tmpdir(),
 		getSubagentSessionRoot: () => os.tmpdir(),
 		expandTilde: (value) => value,
 		discoverAgents: () => ({ agents: [] }),
-		wait: createWaitExecute(pi, state),
 		runSupervisorAction: (input) => channel.runParentAction(input),
 	});
 	const ctx = {
@@ -60,7 +57,7 @@ function writeAsk(runId: string, message: string): { requestId: string; channelD
 
 const text = (result: { content: Array<{ type: string; text?: string }> }) => result.content.map((item) => item.text ?? "").join("\n");
 
-describe("subagent wait and reply actions", () => {
+describe("subagent reply actions", () => {
 	for (const caller of ["parent", "child"] as const) it(`${caller} can read and answer its child's question without a foreground run`, async () => {
 		const { channel, call } = setup(caller);
 		const runId = `run-${randomUUID()}`;
@@ -108,16 +105,6 @@ describe("subagent wait and reply actions", () => {
 			channel.dispose();
 			fs.rmSync(channelDir, { recursive: true, force: true });
 			fs.rmSync(runs, { recursive: true, force: true });
-		}
-	});
-
-	it("wait reports that no run matched, with its fields", async () => {
-		const { channel, call } = setup();
-		try {
-			assert.match(text(await call({ action: "wait", id: "missing-run" })), /No active run matched "missing-run"\. Nothing to wait for\./);
-			assert.match(text(await call({ action: "wait", all: true, timeoutMs: 50 })), /Nothing to wait for/);
-		} finally {
-			channel.dispose();
 		}
 	});
 });

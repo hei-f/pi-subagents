@@ -49,10 +49,8 @@ import { createRetainedNestedRouteTracker } from "../runs/background/retained-ne
 import { listHerdrProjectPaneRoots, restoreHerdrProjectPaneSnapshots } from "../inspectors/herdr/project-panes.ts";
 import { registerSubagentRpcBridge } from "./rpc.ts";
 import { clearSlashSnapshots, getSlashRenderableSnapshot, resolveSlashMessageDetails, restoreSlashFinalSnapshots, type SlashMessageDetails } from "../slash/slash-live-state.ts";
-import { createWaitExecute } from "../runs/background/wait-tool.ts";
 import { registerPinnedTool, setDeclarationPinning } from "./declaration-pinning.ts";
 import { buildActiveRunsSection } from "./active-runs-prompt.ts";
-import { createWaitSubscriptionManager } from "../runs/background/wait-subscriptions.ts";
 import { drainOutstandingWork } from "../runs/background/auto-drain.ts";
 import registerSubagentNotify from "../runs/background/notify.ts";
 import { createParentWake } from "../shared/parent-wake.ts";
@@ -60,7 +58,7 @@ import { handleSubagentSteeringNotice, type SubagentSteeringMessageDetails } fro
 import { SUBAGENT_CHILD_ENV, SUBAGENT_PARENT_SESSION_ENV } from "../runs/shared/child-runtime-config.ts";
 import { disposeChildSessionsForParent } from "../runs/shared/child-session.ts";
 import { resolveCurrentSubagentCapabilityCeiling } from "../runs/shared/capability-ceiling.ts";
-import { loadConfig, resolveAsyncByDefault, resolveConfigDefaultTimeoutMs, resolveScheduledStoreRoot } from "./config.ts";
+import { loadConfig, resolveConfigDefaultTimeoutMs, resolveScheduledStoreRoot } from "./config.ts";
 import { formatWorkflowPreflightSummary, normalizeWorkflowPreflight } from "../workflows/workflow-preflight.ts";
 import { runtimeReplacedAbortReason } from "../workflows/workflow-reuse.ts";
 import { autoResumeFailureText, cancelPendingWorkflowAutoResumes, finishWorkflowAutoResume, planWorkflowAutoResumes, WORKFLOW_AUTO_RESUME_MESSAGE_TYPE, type PendingWorkflowAutoResume } from "../workflows/workflow-auto-resume.ts";
@@ -190,13 +188,12 @@ function rebuildSlashResultContainer(
 	options: { expanded: boolean },
 	theme: ExtensionContext["ui"]["theme"],
 	rendererConfig?: MainWindowRendererConfig,
-	foregroundDetachShortcut?: string,
 ): void {
 	container.clear();
 	container.addChild(new Spacer(1));
 	const boxTheme = isSlashResultRunning(result) ? "toolPendingBg" : isSlashResultError(result) ? "toolErrorBg" : "toolSuccessBg";
 	const box = new Box(1, 1, (text: string) => theme.bg(boxTheme, text));
-	box.addChild(renderSubagentResult(result, options, theme, undefined, rendererConfig, foregroundDetachShortcut));
+	box.addChild(renderSubagentResult(result, options, theme, undefined, rendererConfig));
 	container.addChild(box);
 }
 
@@ -205,7 +202,6 @@ function createSlashResultComponent(
 	options: { expanded: boolean },
 	theme: ExtensionContext["ui"]["theme"],
 	rendererConfig?: MainWindowRendererConfig,
-	foregroundDetachShortcut?: string,
 	getCurrentTheme: () => ExtensionContext["ui"]["theme"] = () => theme,
 ): Container {
 	const container = new Container();
@@ -217,7 +213,7 @@ function createSlashResultComponent(
 		if (snapshot.version !== lastVersion || currentTheme !== lastTheme || isSlashResultRunning(snapshot.result)) {
 			lastVersion = snapshot.version;
 			lastTheme = currentTheme;
-			rebuildSlashResultContainer(container, snapshot.result, options, currentTheme, rendererConfig, foregroundDetachShortcut);
+			rebuildSlashResultContainer(container, snapshot.result, options, currentTheme, rendererConfig);
 		}
 		return Container.prototype.render.call(container, width);
 	};
@@ -285,11 +281,8 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
 
 	const config = loadConfig();
 	setDeclarationPinning(pi, config.pinToolDeclarations !== false);
-	const asyncByDefault = resolveAsyncByDefault(config);
 	const fleetViewEnabled = config.fleetView !== false;
 	const slashCommandsEnabled = config.enableSlashCommands !== false;
-	// The detach shortcut is registered with the slash commands; a card must not advertise it when it is not.
-	const foregroundDetachShortcut = slashCommandsEnabled ? config.foregroundDetachShortcut : undefined;
 	const fleetViewPlacement = resolveFleetViewPlacement(config.fleetViewPlacement);
 	const asyncWidgetEnabled = config.asyncWidget !== false;
 	const asyncWidgetCollapsed = config.asyncWidgetCollapsed === true;
@@ -352,7 +345,6 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
 		getCurrentOwnerStates: () => executor?.getCurrentSupervisorOwnerStates() ?? [],
 		parentWake,
 	});
-	const waitSubscriptionManager = createWaitSubscriptionManager(wakingPi, state);
 	const mainWatchdog = registerMainWatchdog(pi, { slashCommand: slashCommandsEnabled });
 	const resultDeliveryOwnership = createResultDeliveryOwnership(state);
 	const completionNotifier = registerSubagentNotify(wakingPi, state, {
@@ -521,7 +513,6 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
 			}, 30_000);
 			resultIndexCleanupTimer.unref?.();
 		}
-		waitSubscriptionManager.start();
 		if (!asyncRetentionTimer) {
 			asyncRetentionTimer = setTimeout(async () => {
 				try {
@@ -548,8 +539,6 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
 		parentWake,
 		state,
 		config,
-		asyncByDefault,
-		wait: createWaitExecute(pi, state, waitSubscriptionManager, undefined, supervisorChannel.hasPendingRequests),
 		runSupervisorAction: supervisorChannel.runParentAction,
 		handleScheduledRunAction: (params, ctx) => scheduledRunManager.handleToolCall(params, ctx),
 		watchdog: mainWatchdog,
@@ -606,7 +595,6 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
 			options,
 			theme,
 			config.mainWindowRenderer,
-			foregroundDetachShortcut,
 			() => state.lastUiContext?.ui.theme ?? theme,
 		);
 	});
@@ -777,7 +765,7 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
 		clearLegacyResultAnimationTimer(context);
 		const renderedResult = { ...result, isError: context.isError };
 		if (summaryInlineToolDisplay) return renderSubagentSummary(renderedResult, options, theme, tool);
-		const rendered = renderSubagentResult(renderedResult, options, theme, undefined, config.mainWindowRenderer, foregroundDetachShortcut);
+		const rendered = renderSubagentResult(renderedResult, options, theme, undefined, config.mainWindowRenderer);
 		// Only a launch reply carries facts after its first text block.
 		return tool === "subagent" ? withLaunchFacts(rendered, result, options.expanded, theme) : rendered;
 	};
@@ -785,9 +773,8 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
 		const gap = " ".repeat(config.mainWindowRenderer?.horizontalSpacing ?? 1);
 		const fields = subagentToolCallFields(tool, args);
 		const options = args.options && typeof args.options === "object" ? args.options as Record<string, unknown> : {};
-		const asyncLabel = args.async === true ? `${gap}${theme.fg("warning", "[async]")}` : "";
 		const preflight = options.preflight !== undefined ? `${gap}${theme.fg("dim", formatWorkflowPreflightCall(options.preflight))}` : "";
-		return new Text(`${theme.fg("toolTitle", theme.bold(tool))}${fields.length ? `${gap}${theme.fg("accent", fields.join(" "))}` : ""}${asyncLabel}${preflight}`, 0, 0);
+		return new Text(`${theme.fg("toolTitle", theme.bold(tool))}${fields.length ? `${gap}${theme.fg("accent", fields.join(" "))}` : ""}${preflight}`, 0, 0);
 	};
 	const toolDeps: FrontDeps = { flatten: (params) => flattenSubagentToolOptions(params, disabledFeatures), run: runTool, authorityPolicy: config.authorityPolicy, renderResult: renderToolResult, renderCall: renderToolCall };
 	registerFronts(pi, coreFronts({ disabled: disabledFeatures, rareTools: true, prepareLoadout: scriptOnlyLoadout(pi) }), {
@@ -847,7 +834,6 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
 
 	const disposeSlashCommands = slashCommandsEnabled ? registerSlashCommands(pi, state, {
 		fleetKeybindings: config.fleetKeybindings,
-		foregroundDetachShortcut,
 		workflowScriptsDisabled: disabledFeatures.features.has("workflow-scripts"),
 	}) : { dispose: () => {} };
 
@@ -1038,9 +1024,6 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
 		restoreSlashFinalSnapshots(ctx.sessionManager.getEntries());
 		logSlowPhase(state, "slash-snapshots", phaseStartedAt);
 		phaseStartedAt = Date.now();
-		waitSubscriptionManager.restore();
-		logSlowPhase(state, "wait-subscriptions", phaseStartedAt);
-		phaseStartedAt = Date.now();
 		startResultWatcher();
 		logSlowPhase(state, "result-watcher-start", phaseStartedAt);
 		phaseStartedAt = Date.now();
@@ -1094,7 +1077,6 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
 			mainWatchdog.dispose();
 			scheduledRunManager.stop();
 			supervisorChannel.dispose();
-			waitSubscriptionManager.dispose();
 			fleetStatus?.dispose();
 			disposeAsyncJobTracker();
 			for (const timer of state.cleanupTimers.values()) clearTimeout(timer);

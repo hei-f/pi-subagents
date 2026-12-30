@@ -35,7 +35,6 @@ export interface PublicSubagentExecutionParams {
 	worktree?: unknown;
 	baseRef?: unknown;
 	lane?: unknown;
-	async?: unknown;
 	output?: unknown;
 	resume?: unknown;
 	clarify?: unknown;
@@ -84,6 +83,9 @@ export function validateWorkflowCapacityOverrides(params: PublicSubagentExecutio
  * Internal runs.run children and structured owned delegation bypass this boundary.
  */
 export function normalizePublicSubagentExecution<T extends PublicSubagentExecutionParams>(params: T, options: { structuredWorkflows?: boolean } = {}): PublicSubagentExecutionNormalization<T> {
+	if (Object.hasOwn(params, "async")) {
+		return { ok: false, error: "Remove async. Subagents always run in the background.", mode: params.action === undefined ? "workflow" : "management" };
+	}
 	for (const field of ["resource", "resourceProvenance", "workflowResource", "workflowResourceProvenance", "workflowResourcePermit", "resourcePermit", "permit"] as const) {
 		if (Object.hasOwn(params, field) && (params as Record<string, unknown>)[field] !== undefined) {
 			return { ok: false, error: "Public execution does not accept workflow resource provenance or permit fields.", mode: params.action === undefined ? "workflow" : "management" };

@@ -3805,9 +3805,9 @@ describe("scripted workflow runtime", () => {
 		let launches = 0;
 		const result = await runWorkflowScript({
 			workflowRunId: "dispatch-only",
-			script: `const first = await runs.run("a", { agent: "worker", async: true });
-				const reused = await runs.run("a", { agent: "worker", async: true });
-				const batch = await runs.all([{ key: "b", agent: "worker", async: true }]);
+			script: `const first = await runs.run("a", { agent: "worker", task: "work" });
+				const reused = await runs.run("a", { agent: "worker", task: "work" });
+				const batch = await runs.all([{ key: "b", agent: "worker", task: "work" }]);
 				return [first, reused, ...batch];`,
 			onChildSettled: (notice) => notifications.push(notice),
 			async launch(key) { launches++; return { key, ok: false, state: "running", runId: `${key}-run`, output: "", asyncDir: `/tmp/${key}`, artifactPaths: [`/tmp/${key}`] }; },

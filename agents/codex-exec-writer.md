@@ -7,7 +7,6 @@ runner:
   adapter: codex-exec-writer
   command: codex
   promptDelivery: stdin
-async: true
 systemPromptMode: replace
 inheritProjectContext: true
 inheritSkills: false

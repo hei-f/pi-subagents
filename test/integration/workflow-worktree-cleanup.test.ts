@@ -27,7 +27,7 @@ describe("reviewed workflow worktree cleanup", { skip: !available || !createSuba
 		mockPi.onCall({ output: "child done" });
 
 		const started = await makeExecutor([makeAgent("echo")], { worktreeProvider: "native" }).execute(
-			"reviewed-cleanup", { workflowScript: 'const child = await runs.run("child", { agent: "echo", task: "Reply without editing", async: true, worktree: true }); await child.wait?.(); return child.runId;' },
+			"reviewed-cleanup", { workflowScript: 'const child = await runs.run("child", { agent: "echo", task: "Reply without editing", worktree: true }); return child.runId;' },
 			new AbortController().signal, undefined, makeMinimalCtx(tempDir),
 		);
 		const workflowId = started.details?.asyncId;

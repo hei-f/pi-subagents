@@ -29,7 +29,7 @@ import {
 } from "../support/async-execution-fixture.ts";
 import { recoveryDescriptorPath } from "../../src/runs/shared/run-launch-folder.ts";
 import { readSessionMessagesTail } from "../../src/runs/background/fleet-view.ts";
-import { createWaitExecute } from "../../src/runs/background/wait-tool.ts";
+import { waitForSubagents } from "../../src/runs/background/subagent-wait.ts";
 
 describe("async execution utilities", { skip: !available ? "pi packages not available" : undefined }, () => {
 	installAsyncExecutionHooks();
@@ -37,7 +37,6 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 		pi: { events: eventBus, getSessionName: () => undefined, sendMessage() {} },
 		state: { baseCwd: tempDir, currentSessionId: null, asyncJobs: new Map(), foregroundControls: new Map(), lastForegroundControlId: null },
 		config: {},
-		asyncByDefault: false,
 		tempArtifactsDir: tempDir,
 		getSubagentSessionRoot: () => tempDir,
 		expandTilde: (value: string) => value,
@@ -56,10 +55,10 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 		const executor = makeAsyncExecutor([makeAgent("reviewer")]);
 		mockPi.onCall({ output: "Background review completed" });
 		try {
-			const pending = executor.executePublic("registered-background", { workflow: definition.name, async: true }, new AbortController().signal, undefined, ctx);
+			const pending = executor.executePublic("registered-background", { workflow: definition.name }, new AbortController().signal, undefined, ctx);
 			// executePublic has synchronously captured the expansion; no timing-based wait.
 			registration.dispose();
-			const missing = await executor.executePublic("disposed-background", { workflow: definition.name, async: true }, new AbortController().signal, undefined, ctx);
+			const missing = await executor.executePublic("disposed-background", { workflow: definition.name }, new AbortController().signal, undefined, ctx);
 			assert.equal(missing.isError, true);
 			assert.match(missing.content[0]?.text ?? "", /Unknown workflow/);
 			const replacement = registerWorkflowResource({ sessionId: ctx.sessionManager.getSessionId(), definition: { ...definition, resolve: () => ({ script: "return 'replacement'" }) } });
@@ -101,7 +100,7 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 			name: "test.deadline", version: 1, resolve: () => ({ script: `return await runs.host("check", ${JSON.stringify({ kind: "command", command, timeoutMs: 250, output: "deadline.log" })});`, hostCommands: [{ key: "check", command }] }),
 		} });
 		try {
-			const launch = await makeAsyncExecutor([]).executePublic("registered-deadline", { workflow: "test.deadline", async: true }, new AbortController().signal, undefined, ctx);
+			const launch = await makeAsyncExecutor([]).executePublic("registered-deadline", { workflow: "test.deadline" }, new AbortController().signal, undefined, ctx);
 			assert.equal(launch.isError, undefined, launch.content[0]?.text);
 			const id = launch.details?.asyncId;
 			assert.ok(id);
@@ -138,7 +137,6 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 			"workflow-lifecycle-events",
 			{
 				workflowScript: `const scan = await runs.run("scan", { agent: "worker", task: "Scan" }); return await runs.run("review", { agent: "worker", task: "Review " + scan.output });`,
-				async: true,
 				mission: false,
 			},
 			new AbortController().signal,
@@ -187,7 +185,7 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 		mockPi.onCall({ output: "initial retained output" });
 		const source = await executor.execute(
 			"retained-workflow-source",
-			{ agent: "worker", task: "Create retained child", async: true },
+			{ agent: "worker", task: "Create retained child" },
 			new AbortController().signal,
 			undefined,
 			context,
@@ -201,7 +199,6 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 			"retained-workflow-lifecycle",
 			{
 				workflowScript: `return await runs.run("retained", { resume: ${JSON.stringify(sourceRunId)}, task: "Continue retained child" });`,
-				async: true,
 				mission: false,
 			},
 			new AbortController().signal,
@@ -262,7 +259,7 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 
 		const launch = await executor.execute(
 			"workflow-failed-identity-persist",
-			{ workflowScript: `return await runs.run("child", { agent: "worker", task: "Continue after persistence failure" });`, async: true, mission: false },
+			{ workflowScript: `return await runs.run("child", { agent: "worker", task: "Continue after persistence failure" });`, mission: false },
 			new AbortController().signal,
 			undefined,
 			context,
@@ -302,7 +299,7 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 
 		const launch = await executor.execute(
 			"workflow-throwing-root-start-subscriber",
-			{ workflowScript: `return await runs.run("child", { agent: "worker", task: "Continue workflow" });`, async: true, mission: false },
+			{ workflowScript: `return await runs.run("child", { agent: "worker", task: "Continue workflow" });`, mission: false },
 			new AbortController().signal,
 			undefined,
 			context,
@@ -316,13 +313,13 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 		assert.ok(diagnostics.some(([message]) => message === "Failed to emit async workflow start event:"));
 	});
 
-	it("records an async workflow child's usage under its model when subagent_wait collects the workflow", { skip: !isAsyncAvailable() || !createSubagentExecutor ? "jiti or executor not available" : undefined }, async () => {
+	it("records an async workflow child's usage under its model when the background collector reads the workflow", { skip: !isAsyncAvailable() || !createSubagentExecutor ? "jiti or executor not available" : undefined }, async () => {
 		const executor = makeLifecycleExecutor(createEventBus());
 		const context = makeMinimalCtx(tempDir);
 		mockPi.onCall({ output: "workflow child counted" });
 		const launch = await executor.execute(
 			"workflow-usage-model",
-			{ workflowScript: `return await runs.run("child", { agent: "worker", task: "Count usage" });`, async: true, mission: false },
+			{ workflowScript: `return await runs.run("child", { agent: "worker", task: "Count usage" });`, mission: false },
 			new AbortController().signal,
 			undefined,
 			context,
@@ -332,9 +329,9 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 		await waitForAsyncResultFile(runId);
 		const records: Array<{ provider: string; model: string; usage: { input: number } }> = [];
 		const pi = { events: createEventBus(), on: () => {}, appendUsage: (record: (typeof records)[number]) => records.push(record) } as never;
-		const wait = createWaitExecute(pi, { baseCwd: tempDir, currentSessionId: context.sessionManager.getSessionId(), asyncJobs: new Map(), foregroundControls: new Map(), lastForegroundControlId: null });
+		const state = { baseCwd: tempDir, currentSessionId: context.sessionManager.getSessionId(), asyncJobs: new Map(), foregroundControls: new Map(), lastForegroundControlId: null };
 
-		const collected = await wait({ id: runId }, undefined, undefined, undefined);
+		const collected = await waitForSubagents({ id: runId }, undefined, { state, usageRecorder: pi });
 
 		assert.equal(collected.details.completions?.[0]?.runId, runId, JSON.stringify(collected.content));
 		assert.deepEqual(records.map(({ provider, model, usage }) => ({ provider, model, input: usage.input })), [{ provider: "mock", model: "test-model", input: 100 }]);
@@ -355,7 +352,7 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 
 		const launch = await executor.execute(
 			"workflow-throwing-child-status-subscriber",
-			{ workflowScript: `return await runs.run("child", { agent: "worker", task: "Ignore observer failure" });`, async: true, mission: false },
+			{ workflowScript: `return await runs.run("child", { agent: "worker", task: "Ignore observer failure" });`, mission: false },
 			new AbortController().signal,
 			undefined,
 			context,
@@ -403,7 +400,6 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 				},
 				state,
 				config: {},
-				asyncByDefault: false,
 				tempArtifactsDir: tempDir,
 				getSubagentSessionRoot: () => tempDir,
 				expandTilde: (value: string) => value,
@@ -413,7 +409,7 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 			const context = makeMinimalCtx(tempDir);
 			context.sessionManager.getSessionId = () => "session-workflow-index";
 
-			const launch = await executor.execute(id, { workflowScript: "return 'done'", async: true }, new AbortController().signal, undefined, context);
+			const launch = await executor.execute(id, { workflowScript: "return 'done'" }, new AbortController().signal, undefined, context);
 			assert.equal(launch.isError, undefined);
 			const asyncId = launch.details?.asyncId;
 			assert.ok(asyncId, "expected async workflow id");
@@ -698,7 +694,7 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 
 		it("grants servers that ambient extensions register only to background children", { skip: !isAsyncAvailable() ? "jiti not available" : undefined }, async () => {
 			const agent = makeAgent("worker", { tools: ["read"], mcpDirectTools: ["ext"] });
-			await assert.rejects(runForeground(agent), /extensions registered \(ext\)\. Only background children \(async: true\) load those extensions/);
+			await assert.rejects(runForeground(agent), /extensions registered \(ext\)\. Only background children load those extensions/);
 
 			mockPi.onCall({ output: "background done" });
 			const background = await runBackground(agent);
@@ -748,7 +744,7 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 		mockPi.onCall({ output: "bridged async done" });
 		const launch = await makeAsyncExecutor([discovered]).execute(
 			"bridged-async-launch",
-			{ agent: agentName, task, async: true, runId: "bridged-async", acceptance: false },
+			{ agent: agentName, task, runId: "bridged-async", acceptance: false },
 			new AbortController().signal,
 			undefined,
 			makeMinimalCtx(tempDir),
@@ -1091,7 +1087,7 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 
 		const launch = await executor.execute(
 			"async-session-artifact-dir",
-			{ agent: "worker", task: "Write async session artifacts", async: true, runId: "async-session-artifacts", acceptance: false },
+			{ agent: "worker", task: "Write async session artifacts", runId: "async-session-artifacts", acceptance: false },
 			new AbortController().signal,
 			undefined,
 			ctx,
@@ -1118,7 +1114,7 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 
 		const launch = await executor.execute(
 			"async-session-run-id",
-			{ agent: "worker", task: "Report", async: true, acceptance: false },
+			{ agent: "worker", task: "Report", acceptance: false },
 			new AbortController().signal,
 			undefined,
 			makeMinimalCtx(tempDir),
@@ -1182,7 +1178,7 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 
 		const launch = await makeAsyncExecutor([makeAgent("worker")]).execute(
 			"async-fork-session-run-id",
-			{ agent: "worker", task: "Report", async: true, context: "fork", acceptance: false },
+			{ agent: "worker", task: "Report", context: "fork", acceptance: false },
 			new AbortController().signal,
 			undefined,
 			ctx,
@@ -1221,14 +1217,13 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 			pi: { events: createEventBus(), getSessionName: () => undefined },
 			state,
 			config,
-			asyncByDefault: false,
 			tempArtifactsDir: tempDir,
 			getSubagentSessionRoot: () => tempDir,
 			expandTilde: (value: string) => value,
 			discoverAgents: () => ({ agents: [makeAgent("worker")] }),
 		}).execute(
 			name,
-			{ agent: "worker", task: "Report", async: true, context: "fork", acceptance: false, ...params },
+			{ agent: "worker", task: "Report", context: "fork", acceptance: false, ...params },
 			new AbortController().signal,
 			undefined,
 			ctx,
@@ -1255,18 +1250,15 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 		assert.deepEqual(readSessionMessagesTail(sessionFile!, 5, [sessionRoot!]).warnings, []);
 	});
 
-	it("launches foreground and background children with the parent session's project trust", { skip: !isAsyncAvailable() || !createSubagentExecutor ? "jiti or executor not available" : undefined }, async () => {
+	it("launches background children with the parent session's project trust", { skip: !isAsyncAvailable() || !createSubagentExecutor ? "jiti or executor not available" : undefined }, async () => {
 		const executor = makeAsyncExecutor([makeAgent("worker")]);
 		const ctx = { ...makeMinimalCtx(tempDir), isProjectTrusted: () => false };
-		mockPi.onCall({ output: "foreground done" });
-		const foreground = await executor.execute("trust-foreground", { agent: "worker", task: "Inspect", acceptance: false }, new AbortController().signal, undefined, ctx);
-		assert.equal(foreground.isError, undefined, foreground.content[0]?.text);
 		mockPi.onCall({ output: "background done" });
-		const background = await executor.execute("trust-background", { agent: "worker", task: "Inspect", async: true, acceptance: false }, new AbortController().signal, undefined, ctx) as AsyncExecutionResult;
+		const background = await executor.execute("trust-background", { agent: "worker", task: "Inspect", acceptance: false }, new AbortController().signal, undefined, ctx) as AsyncExecutionResult;
 		await readAsyncPayload(background.details.asyncId!);
 		const trust = fs.readdirSync(mockPi.dir).filter((name) => name.startsWith("call-") && name.endsWith(".json"))
 			.map((name) => JSON.parse(fs.readFileSync(path.join(mockPi.dir, name), "utf-8")).launch.projectTrusted);
-		assert.deepEqual(trust, [false, false]);
+		assert.deepEqual(trust, [false]);
 	});
 
 	it("resolves role models and model scope from user settings when the parent session declined project trust", { skip: !isAsyncAvailable() || !createSubagentExecutor ? "jiti or executor not available" : undefined }, async () => {
@@ -1287,7 +1279,6 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 				pi: { events: createEventBus(), getSessionName: () => undefined },
 				state: { baseCwd: project, currentSessionId: null, asyncJobs: new Map(), foregroundControls: new Map(), lastForegroundControlId: null },
 				config: {},
-				asyncByDefault: false,
 				tempArtifactsDir: tempDir,
 				getSubagentSessionRoot: () => tempDir,
 				expandTilde: (p: string) => p,
@@ -1296,19 +1287,17 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 			const ctx = { ...makeMinimalCtx(project), isProjectTrusted: () => false };
 			const callFiles = () => fs.readdirSync(mockPi.dir).filter((name) => name.startsWith("call-") && name.endsWith(".json"));
 			const before = new Set(callFiles());
-			mockPi.onCall({ output: "foreground done" });
-			const foreground = await executor.execute("untrusted-foreground", { agent: "trust-probe", task: "Inspect", acceptance: false }, new AbortController().signal, undefined, ctx);
-			assert.equal(foreground.isError, undefined, foreground.content[0]?.text);
 			mockPi.onCall({ output: "background done" });
-			const background = await executor.execute("untrusted-background", { agent: "trust-probe", task: "Inspect", async: true, acceptance: false }, new AbortController().signal, undefined, ctx) as AsyncExecutionResult;
+			const background = await executor.execute("untrusted-background", { agent: "trust-probe", task: "Inspect", acceptance: false }, new AbortController().signal, undefined, ctx) as AsyncExecutionResult;
 			assert.equal(background.isError, undefined, background.content[0]?.text);
 			await readAsyncPayload(background.details.asyncId!);
 			mockPi.onCall({ output: "workflow child done" });
-			const workflow = await executor.execute("untrusted-workflow", { workflowScript: `return await runs.run("child", { agent: "trust-probe", task: "Inspect" });`, async: false, mission: false }, new AbortController().signal, undefined, ctx);
+			const workflow = await executor.execute("untrusted-workflow", { workflowScript: `return await runs.run("child", { agent: "trust-probe", task: "Inspect" });`, mission: false }, new AbortController().signal, undefined, ctx);
 			assert.equal(workflow.isError, undefined, workflow.content[0]?.text);
+			await readAsyncPayload(workflow.details.asyncId!);
 			const models = callFiles().filter((name) => !before.has(name))
 				.map((name) => JSON.parse(fs.readFileSync(path.join(mockPi.dir, name), "utf-8")).launch.model);
-			assert.deepEqual(models, ["openai/luna", "openai/luna", "openai/luna"]);
+			assert.deepEqual(models, ["openai/luna", "openai/luna"]);
 
 			for (const params of [
 				{ agent: "trust-probe", task: "Inspect", agentScope: "project" as const, acceptance: false },
@@ -1318,7 +1307,7 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 				assert.equal(projectScope.isError, true);
 				assert.match(projectScope.content[0]?.text ?? "", /agentScope: "project" requires project trust/);
 			}
-			assert.equal(callFiles().length, before.size + 3, "a rejected project-scope launch starts no child");
+			assert.equal(callFiles().length, before.size + 2, "a rejected project-scope launch starts no child");
 		} finally {
 			for (const [name, value] of Object.entries(previous)) {
 				if (value === undefined) delete process.env[name];
@@ -1339,7 +1328,7 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 			ctx.sessionManager.getSessionId = () => sessionId;
 			const launch = await executor.execute(
 				id,
-				{ agent: "worker", task: "Run with a restricted capability ceiling", async: true, runId: id, acceptance: false, artifacts: true },
+				{ agent: "worker", task: "Run with a restricted capability ceiling", runId: id, acceptance: false, artifacts: true },
 				new AbortController().signal,
 				undefined,
 				ctx,
@@ -1412,7 +1401,7 @@ describe("async execution utilities", { skip: !available ? "pi packages not avai
 		ctx.sessionManager.getSessionFile = () => path.join(tempDir, "parent.jsonl");
 		const handle = registerSubagentCapabilityCeiling({ sessionId: ctx.sessionManager.getSessionId(), source: "plan-mode", ceiling: { allowedAgents: ["reviewer"] } });
 		try {
-			const launch = await makeAsyncExecutor([makeAgent("worker"), makeAgent("reviewer")]).execute("ceiling-by-id", { agent: "worker", task: "Write", async: true }, new AbortController().signal, undefined, ctx);
+			const launch = await makeAsyncExecutor([makeAgent("worker"), makeAgent("reviewer")]).execute("ceiling-by-id", { agent: "worker", task: "Write" }, new AbortController().signal, undefined, ctx);
 			assert.equal(launch.isError, true);
 			assert.match(launch.content[0]?.text ?? "", /Capability ceiling from plan-mode does not allow agent 'worker'/);
 			assert.equal(mockPi.callCount(), 0);

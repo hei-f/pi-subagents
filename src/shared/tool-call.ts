@@ -1,5 +1,5 @@
-/** The nine tools a session uses to launch and manage child agents. */
-const CORE_TOOL_NAMES = ["subagent", "subagent_agents", "subagent_status", "subagent_steer", "subagent_resume", "subagent_stop", "subagent_wait", "subagent_reply", "subagent_workflow"] as const;
+/** The eight tools a session uses to launch and manage child agents. */
+const CORE_TOOL_NAMES = ["subagent", "subagent_agents", "subagent_status", "subagent_steer", "subagent_resume", "subagent_stop", "subagent_reply", "subagent_workflow"] as const;
 
 export const SUBAGENT_TOOL_NAMES: ReadonlySet<string> = new Set(CORE_TOOL_NAMES);
 

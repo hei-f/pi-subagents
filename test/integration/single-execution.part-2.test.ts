@@ -1,7 +1,8 @@
 import { describe, it } from "node:test";
+import { waitForAsyncResultFile } from "../support/async-execution-fixture.ts";
 import {
 	tempDir, mockPi, available, runSync, getFinalOutput,
-	createSubagentExecutor, executorMod, escapeRegExp, writePackageSkill,
+	createSubagentExecutor, escapeRegExp, writePackageSkill,
 	writeWatchdogSettings, withIsolatedWatchdogSettings, childWatchdogStatus,
 	mockAssistantMessage, readCall, readCallArgs, readAllCallArgs, makeExecutor,
 	installSingleExecutionHooks,
@@ -101,7 +102,7 @@ if (!fs.existsSync(${JSON.stringify(holdPath)})) { console.log('{}'); } else {
 }\n`, { mode: 0o755 });
 			const baseDir = createTempDir();
 			const bus = createEventBus();
-			const executor = makeExecutor([makeAgent("worker", { systemPrompt: "Intercom orchestration channel:" })], { worktreeBaseDir: baseDir, worktreeSetupHook: hook }, false, { sessionId: "session-123", count: 0 }, true, new Map(), undefined, undefined, bus);
+			const executor = makeExecutor([makeAgent("worker", { systemPrompt: "Intercom orchestration channel:" })], { worktreeBaseDir: baseDir, worktreeSetupHook: hook }, { sessionId: "session-123", count: 0 }, true, new Map(), undefined, undefined, bus);
 			let notified = false;
 			let notify!: () => void;
 			const notification = new Promise<void>((resolve) => { notify = resolve; });
@@ -203,7 +204,6 @@ if (!fs.existsSync(${JSON.stringify(holdPath)})) { console.log('{}'); } else {
 		const executor = makeExecutor(
 			[makeAgent("worker", { systemPrompt: "Intercom orchestration channel:" })],
 			{},
-			false,
 			undefined,
 			true,
 			asyncJobs,
@@ -480,7 +480,6 @@ if (!fs.existsSync(${JSON.stringify(holdPath)})) { console.log('{}'); } else {
 			pi: { events: piEvents, getSessionName: () => undefined },
 			state,
 			config: {},
-			asyncByDefault: false,
 			tempArtifactsDir: tempDir,
 			getSubagentSessionRoot: () => path.join(tempDir, ".pi/subagents", "sessions"),
 			expandTilde: (value: string) => value,
@@ -767,7 +766,6 @@ if (!fs.existsSync(${JSON.stringify(holdPath)})) { console.log('{}'); } else {
 			pi: { events: createEventBus(), getSessionName: () => undefined },
 			state: { baseCwd: tempDir, currentSessionId: null, asyncJobs: new Map(), foregroundControls: new Map(), lastForegroundControlId: null },
 			config: {},
-			asyncByDefault: false,
 			watchdog,
 			tempArtifactsDir: tempDir,
 			getSubagentSessionRoot: () => tempDir,
@@ -828,127 +826,68 @@ if (!fs.existsSync(${JSON.stringify(holdPath)})) { console.log('{}'); } else {
 		assert.equal(mockPi.callCount(), 2);
 	});
 
-	for (const mode of ["single", "workflow"] as const) {
-		it(`stops a detached ${mode} foreground child when its runtime is replaced and reports it as stopped`, { timeout: 30_000 }, async () => {
-			const agentDir = process.env.PI_CODING_AGENT_DIR!;
-			fs.mkdirSync(path.join(agentDir, "agents"), { recursive: true });
-			fs.writeFileSync(path.join(agentDir, "agents", "asker.md"), "---\nname: asker\ndescription: Asks its supervisor\n---\nIntercom orchestration channel: ask the supervisor before deciding.\n");
-			if (mode === "workflow") {
-				// Workflow children then run in the parent process, like the reported foreground child.
-				fs.mkdirSync(path.join(agentDir, "extensions", "subagent"), { recursive: true });
-				fs.writeFileSync(path.join(agentDir, "extensions", "subagent", "config.json"), JSON.stringify({ asyncByDefault: false }));
-			}
-			const release = path.join(tempDir, "release-child");
-			mockPi.onCall({
-				steps: [
-					{ jsonl: [events.toolStart("contact_supervisor", { reason: "need_decision", message: "Which path?" })] },
-					{ waitForPath: release, jsonl: [events.assistantMessage("finished after replacement")] },
-				],
-			});
-			type Handler = (event: unknown, ctx: unknown) => unknown;
-			type Tool = { execute(id: string, params: unknown, signal: AbortSignal, onUpdate: ((update: ExecutorToolResult) => void) | undefined, ctx: unknown): Promise<ExecutorToolResult> };
-			const ctx = {
-				...makeMinimalCtx(tempDir),
-				isIdle: () => false,
-				sessionManager: {
-					getSessionId: () => "replaced-runtime-session",
-					getSessionFile: () => path.join(tempDir, "replaced-runtime-session.jsonl"),
-					getEntries: () => [],
-					buildContextEntries: () => [],
-				},
-			};
-			const startRuntime = async (reason: string) => {
-				const bus = createEventBus();
-				const handlers = new Map<string, Handler[]>();
-				const tools = new Map<string, Tool>();
-				const pi = new Proxy({
-					events: bus,
-					on(event: string, handler: Handler) { handlers.set(event, [...(handlers.get(event) ?? []), handler]); },
-					registerTool(definition: Tool & { name: string }) { tools.set(definition.name, definition); },
-					sendMessage() {},
-					getSessionName() { return undefined; },
-				}, { get: (target, prop) => prop in target ? target[prop as keyof typeof target] : () => undefined });
-				const previousChildEnv = process.env[SUBAGENT_CHILD_ENV];
-				delete process.env[SUBAGENT_CHILD_ENV];
-				try {
-					registerSubagentExtension(pi as never);
-				} finally {
-					if (previousChildEnv !== undefined) process.env[SUBAGENT_CHILD_ENV] = previousChildEnv;
-				}
-				for (const handler of handlers.get("session_start") ?? []) await handler({ reason }, ctx);
-				assert.ok(tools.get("subagent"), "subagent tool registered");
-				return { bus, tool: (name: string) => tools.get(name)!, shutDown: async (shutdownReason: string) => { for (const handler of handlers.get("session_shutdown") ?? []) await handler({ reason: shutdownReason }, ctx); } };
-			};
-
-			const first = await startRuntime("startup");
-			let detachAccepted = false;
-			first.bus.on(INTERCOM_DETACH_RESPONSE_EVENT, (payload) => { detachAccepted ||= (payload as { accepted?: unknown }).accepted === true; });
-			const detachTimer = setInterval(() => { if (!detachAccepted) first.bus.emit(INTERCOM_DETACH_REQUEST_EVENT, { requestId: "replace-detach" }); }, 10);
-			let runId: string | undefined;
-			try {
-				if (mode === "single") {
-					const launched = await first.tool("subagent").execute("detach-before-replace", { agent: "asker", task: "Ask, then finish", async: false }, new AbortController().signal, undefined, ctx);
-					assert.equal(launched.details.results[0]?.detached, true, launched.content[0]?.text);
-					runId = launched.details.runId;
-				} else {
-					const started = await first.tool("subagent").execute("workflow-before-replace", { tasks: [{ agent: "asker", task: "Ask, then finish" }], async: true }, new AbortController().signal, undefined, ctx);
-					assert.ok(started.details.asyncDir, started.content[0]?.text);
-					const deadline = Date.now() + 10_000;
-					while ((!detachAccepted || !runId) && Date.now() < deadline) {
-						await new Promise((resolve) => setTimeout(resolve, 20));
-						runId = (JSON.parse(fs.readFileSync(path.join(started.details.asyncDir, "status.json"), "utf-8")) as AsyncStatus).steps?.[0]?.runId;
-					}
-					assert.equal(detachAccepted, true, "the workflow child detached");
-				}
-			} finally {
-				clearInterval(detachTimer);
-			}
-			assert.ok(runId);
-
-			// The child's pending question to its supervisor, as contact_supervisor writes it.
-			const channelDir = resolveSupervisorChannelDir(runId, "asker", 0);
-			ensureSupervisorChannelDir(channelDir);
-			const requestFile = path.join(channelDir, "requests", "replace-question.json");
-			fs.writeFileSync(requestFile, JSON.stringify({
-				type: "subagent.supervisor.request", id: "replace-question", createdAt: Date.now(), expiresAt: Date.now() + 60_000,
-				reason: "need_decision", message: "Which path?", expectsReply: true,
-				orchestratorSessionId: "replaced-runtime-session", runId, agent: "asker", childIndex: 0,
-			}));
-			await first.shutDown("reload");
-			const second = await startRuntime("reload");
-			try {
-				const status = await second.tool("subagent_status").execute("status-after-replace", { id: runId }, new AbortController().signal, undefined, ctx);
-				const statusText = status.content[0]?.text ?? "";
-				assert.match(statusText, /asker: Ask, then finish stopped/);
-				assert.match(statusText, /runtime that ran it was replaced/);
-				assert.equal(fs.existsSync(requestFile), false, "the stopped child's pending supervisor request is inactive");
-
-				fs.writeFileSync(release, "release");
-				const child = mockPi.sessions[0];
-				assert.equal(child?.aborted, true, "the detached child was aborted");
-				// The aborted child's own result replaces the record after it settles; it must still say stopped.
-				const settleDeadline = Date.now() + 10_000;
-				while (!child?.settled && Date.now() < settleDeadline) await new Promise((resolve) => setTimeout(resolve, 20));
-				await new Promise((resolve) => setTimeout(resolve, 200));
-				const recorded = savedForegroundRuns<{ runId: string; children: Array<{ status: string; error?: string }> }>().find((run) => run.runId === runId)?.children[0];
-				assert.equal(recorded?.status, "stopped");
-				assert.match(recorded?.error ?? "", /runtime that ran it was replaced/);
-				assert.doesNotMatch(JSON.stringify(child?.session?.messages ?? []), /finished after replacement/);
-
-				mockPi.onCall({ output: "resumed after replacement" });
-				const resumed = await second.tool("subagent_resume").execute("resume-after-replace", { id: runId, message: "Continue from where you stopped.", options: { async: true } }, new AbortController().signal, undefined, ctx);
-				assert.equal(resumed.isError, undefined, resumed.content[0]?.text);
-				assert.match(resumed.content[0]?.text ?? "", new RegExp(`Revived foreground subagent from ${runId}`));
-				const resultFile = path.join(DIRS.results, `${resumed.details.asyncId}.json`);
-				const deadline = Date.now() + 20_000;
-				while (!fs.existsSync(resultFile) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
-				assert.ok(fs.existsSync(resultFile), "the revived run finished");
-			} finally {
-				await second.shutDown("quit");
-				fs.rmSync(channelDir, { recursive: true, force: true });
-			}
+	it("retains background results across runtime replacement", { timeout: 30_000 }, async () => {
+		const agents = path.join(process.env.PI_CODING_AGENT_DIR!, "agents");
+		fs.mkdirSync(agents, { recursive: true });
+		fs.writeFileSync(path.join(agents, "echo.md"), "---\nname: echo\ndescription: Test agent\n---\nRespond to the task.\n");
+		const release = path.join(tempDir, "release-background-child");
+		mockPi.onCall({
+			steps: [{ waitForPath: release, jsonl: [events.assistantMessage("background result")] }],
 		});
-	}
+		const ctx = {
+			...makeMinimalCtx(tempDir),
+			isIdle: () => false,
+			sessionManager: {
+				getSessionId: () => "replaced-runtime-session",
+				getSessionFile: () => path.join(tempDir, "replaced-runtime-session.jsonl"),
+				getEntries: () => [],
+				buildContextEntries: () => [],
+			},
+		};
+		type Handler = (event: unknown, ctx: unknown) => unknown;
+		type Tool = { execute(id: string, params: unknown, signal: AbortSignal, onUpdate: ((update: ExecutorToolResult) => void) | undefined, ctx: unknown): Promise<ExecutorToolResult> };
+		const startRuntime = async (reason: string) => {
+			const bus = createEventBus();
+			const handlers = new Map<string, Handler[]>();
+			const tools = new Map<string, Tool>();
+			const pi = new Proxy({
+				events: bus,
+				on(event: string, handler: Handler) { handlers.set(event, [...(handlers.get(event) ?? []), handler]); },
+				registerTool(definition: Tool & { name: string }) { tools.set(definition.name, definition); },
+				sendMessage() {},
+				getSessionName() { return undefined; },
+			}, { get: (target, prop) => prop in target ? target[prop as keyof typeof target] : () => undefined });
+			const previousChildEnv = process.env[SUBAGENT_CHILD_ENV];
+			delete process.env[SUBAGENT_CHILD_ENV];
+			try {
+				registerSubagentExtension(pi as never);
+			} finally {
+				if (previousChildEnv !== undefined) process.env[SUBAGENT_CHILD_ENV] = previousChildEnv;
+			}
+			for (const handler of handlers.get("session_start") ?? []) await handler({ reason }, ctx);
+			assert.ok(tools.get("subagent"), "subagent tool registered");
+			return { bus, tool: (name: string) => tools.get(name)!, shutDown: async (shutdownReason: string) => { for (const handler of handlers.get("session_shutdown") ?? []) await handler({ reason: shutdownReason }, ctx); } };
+		};
+
+		const first = await startRuntime("startup");
+		let second: Awaited<ReturnType<typeof startRuntime>> | undefined;
+		try {
+			const launched = await first.tool("subagent").execute("background-before-replace", { agent: "echo", task: "Finish in background" }, new AbortController().signal, undefined, ctx);
+			assert.equal(launched.isError, undefined, launched.content[0]?.text);
+			const runId = launched.details.asyncId;
+			assert.ok(runId);
+			fs.writeFileSync(release, "release");
+			const result = JSON.parse(fs.readFileSync(await waitForAsyncResultFile(runId), "utf8"));
+			assert.equal(result.results[0].output, "background result");
+			await first.shutDown("reload");
+			second = await startRuntime("reload");
+			const status = await second.tool("subagent_status").execute("background-status", { id: runId }, new AbortController().signal, undefined, ctx);
+			assert.match(status.content[0]?.text ?? "", /State: complete/);
+			assert.match(status.content[0]?.text ?? "", new RegExp(runId));
+		} finally {
+			if (second) await second.shutDown("quit");
+		}
+	});
 
 	it("saves a foreground single run as running while it runs, and its final result replaces the record", { timeout: 60_000, skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
 		const nonce = `foreground-running-${Date.now()}`;
@@ -965,7 +904,7 @@ if (!fs.existsSync(${JSON.stringify(holdPath)})) { console.log('{}'); } else {
 			assert.fail(`timed out waiting for ${label}`);
 		};
 		const startedAt = Date.now();
-		const executor = makeExecutor([makeAgent("echo")], {}, false, undefined, true, new Map(), new Map(), undefined, undefined, undefined, undefined, () => {});
+		const executor = makeExecutor([makeAgent("echo")], {}, undefined, true, new Map(), new Map(), undefined, undefined, undefined, undefined, () => {});
 		const single = executor.execute(`${nonce}-single`, { agent: "echo", task: `Single ${nonce}`, async: false }, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
 		const workflow = await executor.execute(`${nonce}-workflow`, { async: true, mission: false, workflowScript: `return (await runs.run("child", { agent: "echo", task: "Workflow child ${nonce}" })).output;` }, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
 		const workflowRunId = workflow.details.asyncId;
@@ -1284,7 +1223,7 @@ if (!fs.existsSync(${JSON.stringify(holdPath)})) { console.log('{}'); } else {
 	it("does not impose a cumulative spawn cap by default", async () => {
 		mockPi.onCall({ output: "continued after forty launches" });
 		const spawnState = { sessionId: "session-123", count: 40 };
-		const executor = makeExecutor([makeAgent("echo")], {}, false, spawnState);
+		const executor = makeExecutor([makeAgent("echo")], {}, spawnState);
 		const ctx = makeMinimalCtx(tempDir);
 
 		const result = await executor.execute("forty-one", { agent: "echo", task: "Continue work" }, new AbortController().signal, undefined, ctx);
@@ -1310,7 +1249,7 @@ if (!fs.existsSync(${JSON.stringify(holdPath)})) { console.log('{}'); } else {
 
 	it("counts a scheduled launch in the live session against that session's quota", async () => {
 		mockPi.onCall({ output: "scheduled call completed" });
-		const executor = makeExecutor([makeAgent("echo")], { maxSubagentSpawnsPerSession: 1 }, false, { sessionId: "session-123", count: 0 });
+		const executor = makeExecutor([makeAgent("echo")], { maxSubagentSpawnsPerSession: 1 }, { sessionId: "session-123", count: 0 });
 		const ctx = makeMinimalCtx(tempDir);
 
 		const scheduled = await executor.executeScheduled("scheduled", { agent: "echo", task: "Scheduled call", async: false }, new AbortController().signal, ctx);
@@ -1326,7 +1265,7 @@ if (!fs.existsSync(${JSON.stringify(holdPath)})) { console.log('{}'); } else {
 		mockPi.onCall({ output: "nested completed" });
 		const descriptor = createRunFanoutBudget("root-run", 2);
 		try {
-			const executor = makeExecutor([makeAgent("echo")], {}, false, undefined, true, new Map(), undefined, undefined, createEventBus(), undefined, {
+			const executor = makeExecutor([makeAgent("echo")], {}, undefined, true, new Map(), undefined, undefined, createEventBus(), undefined, {
 				fanoutChild: true,
 				depth: 1,
 				fast: false,
@@ -1365,7 +1304,7 @@ if (!fs.existsSync(${JSON.stringify(holdPath)})) { console.log('{}'); } else {
 
 	it("reports structured spawn-budget usage through status", async () => {
 		const spawnState = { sessionId: "session-123", count: 3, configuredLimit: 4, granted: 1, grantHistory: [] };
-		const executor = makeExecutor([makeAgent("echo")], { maxSubagentSpawnsPerSession: 4 }, false, spawnState);
+		const executor = makeExecutor([makeAgent("echo")], { maxSubagentSpawnsPerSession: 4 }, spawnState);
 
 		const status = await executor.execute("status", { action: "status" }, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
 
@@ -1411,7 +1350,7 @@ if (!fs.existsSync(${JSON.stringify(holdPath)})) { console.log('{}'); } else {
 	it("applies bounded root-interactive spawn-budget grants", async () => {
 		mockPi.onCall({ output: "continued after grant" });
 		const spawnState = { sessionId: "session-123", count: 1 };
-		const executor = makeExecutor([makeAgent("echo")], { maxSubagentSpawnsPerSession: 1 }, false, spawnState);
+		const executor = makeExecutor([makeAgent("echo")], { maxSubagentSpawnsPerSession: 1 }, spawnState);
 		const decisions = [false, true];
 		let confirmations = 0;
 		const interactiveCtx = {
@@ -1463,7 +1402,7 @@ if (!fs.existsSync(${JSON.stringify(holdPath)})) { console.log('{}'); } else {
 
 	it("rechecks spawn-budget state after confirmation", async () => {
 		const spawnState = { sessionId: "session-123", count: 0 };
-		const executor = makeExecutor([makeAgent("echo")], { maxSubagentSpawnsPerSession: 2 }, false, spawnState);
+		const executor = makeExecutor([makeAgent("echo")], { maxSubagentSpawnsPerSession: 2 }, spawnState);
 		const ctx = {
 			...makeMinimalCtx(tempDir),
 			hasUI: true,
@@ -1493,7 +1432,7 @@ if (!fs.existsSync(${JSON.stringify(holdPath)})) { console.log('{}'); } else {
 			undefined,
 			makeMinimalCtx(tempDir),
 		);
-		const childSafe = makeExecutor([makeAgent("echo")], { maxSubagentSpawnsPerSession: 2 }, false, undefined, false);
+		const childSafe = makeExecutor([makeAgent("echo")], { maxSubagentSpawnsPerSession: 2 }, undefined, false);
 		const child = await childSafe.execute(
 			"child-grant",
 			{ action: "grant-spawn-budget", additional: 1 },
@@ -1504,7 +1443,6 @@ if (!fs.existsSync(${JSON.stringify(holdPath)})) { console.log('{}'); } else {
 		const asyncActive = makeExecutor(
 			[makeAgent("echo")],
 			{ maxSubagentSpawnsPerSession: 2 },
-			false,
 			undefined,
 			true,
 			new Map([["async-active", { asyncId: "async-active", asyncDir: tempDir, status: "running", sessionId: "session-123" }]]),
@@ -1606,7 +1544,7 @@ if (!fs.existsSync(${JSON.stringify(holdPath)})) { console.log('{}'); } else {
 			const planFiles = fs.readdirSync(path.join(repo, ".pi", "subagents", "cleanup-plans"));
 			assert.equal(planFiles.length, 1);
 			const planId = planFiles[0]!.replace(/\.json$/, "");
-			const childSafe = makeExecutor([makeAgent("echo")], { worktreeBaseDir: baseDir }, false, undefined, false);
+			const childSafe = makeExecutor([makeAgent("echo")], { worktreeBaseDir: baseDir }, undefined, false);
 			const childSafeResult = await childSafe.executePublic("cleanup-child-safe", { action: "worktree.cleanup", repo: "cleanup-repo", mode: "plan" }, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
 			assert.equal(childSafeResult.isError, true);
 			assert.match(childSafeResult.content[0]?.text ?? "", /child-safe subagent fanout mode/i);
@@ -1655,7 +1593,6 @@ if (!fs.existsSync(${JSON.stringify(holdPath)})) { console.log('{}'); } else {
 			pi: { events: createEventBus(), getSessionName: () => undefined, appendUsage: (record: (typeof records)[number]) => records.push(record) },
 			state: { baseCwd: tempDir, currentSessionId: null, asyncJobs: new Map(), foregroundControls: new Map(), lastForegroundControlId: null },
 			config: {},
-			asyncByDefault: false,
 			tempArtifactsDir: tempDir,
 			getSubagentSessionRoot: () => path.join(tempDir, ".pi/subagents", "sessions"),
 			expandTilde: (value: string) => value,
@@ -1698,7 +1635,6 @@ if (!fs.existsSync(${JSON.stringify(holdPath)})) { console.log('{}'); } else {
 			pi: { events: staleEvents, getSessionName: () => undefined },
 			state,
 			config: { control: { enabled: true, activeNoticeAfterTurns: 2, activeNoticeAfterMs: 999_999, activeNoticeAfterTokens: 999_999, notifyOn: ["active_long_running"], notifyChannels: ["event"] } },
-			asyncByDefault: false,
 			tempArtifactsDir: tempDir,
 			getSubagentSessionRoot: () => path.join(tempDir, ".pi/subagents", "sessions"),
 			expandTilde: (value: string) => value,
@@ -1724,7 +1660,7 @@ if (!fs.existsSync(${JSON.stringify(holdPath)})) { console.log('{}'); } else {
 		mockPi.onCall({ output: "nested result" });
 		const route = createNestedRoute("root-nested-model");
 		try {
-			const executor = makeExecutor([makeAgent("echo", { model: "openai/gpt-5-mini", thinking: "high" })], {}, false, undefined, true, new Map(), undefined, undefined, createEventBus(), undefined, {
+			const executor = makeExecutor([makeAgent("echo", { model: "openai/gpt-5-mini", thinking: "high" })], {}, undefined, true, new Map(), undefined, undefined, createEventBus(), undefined, {
 				fanoutChild: true,
 				depth: 1,
 				fast: false,
@@ -1757,7 +1693,7 @@ if (!fs.existsSync(${JSON.stringify(holdPath)})) { console.log('{}'); } else {
 		mockPi.onCall({ output: "nested result" });
 		const route = createNestedRoute("root-nested-session-file");
 		try {
-			const executor = makeExecutor([makeAgent("echo")], {}, false, undefined, true, new Map(), undefined, undefined, createEventBus(), undefined, {
+			const executor = makeExecutor([makeAgent("echo")], {}, undefined, true, new Map(), undefined, undefined, createEventBus(), undefined, {
 				fanoutChild: true,
 				depth: 1,
 				fast: false,
@@ -1990,7 +1926,7 @@ if (!fs.existsSync(${JSON.stringify(holdPath)})) { console.log('{}'); } else {
 			mockPi.onCall({ output: "original writer report" });
 			mockPi.onCall({ output: "No better current-scope change is needed; the retained implementation remains correct." });
 			mockPi.onCall({ output: "repeated challenge report" });
-			const result = await makeExecutor([makeAgent("echo")], {}, true).execute(
+			const result = await makeExecutor([makeAgent("echo")], {}).execute(
 				`workflow-retained-output-${relative}`,
 				{
 					async: false,
@@ -2157,7 +2093,7 @@ if (!fs.existsSync(${JSON.stringify(holdPath)})) { console.log('{}'); } else {
 		const completed: Array<Record<string, unknown>> = [];
 		bus.on(SUBAGENT_ASYNC_STARTED_EVENT, (event) => started.push(event as Record<string, unknown>));
 		bus.on(SUBAGENT_ASYNC_COMPLETE_EVENT, (event) => completed.push(event as Record<string, unknown>));
-		const executor = makeExecutor([makeAgent("echo")], {}, true, undefined, true, new Map(), undefined, undefined, bus);
+		const executor = makeExecutor([makeAgent("echo")], {}, undefined, true, new Map(), undefined, undefined, bus);
 		const ctx = makeMinimalCtx(tempDir);
 		let firstRunId: string | undefined;
 		for (const [task, call] of [
@@ -2212,7 +2148,7 @@ if (!fs.existsSync(${JSON.stringify(holdPath)})) { console.log('{}'); } else {
 	});
 
 	it("names a labeled workflow child's own session and async step by its label", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
-		const executor = makeExecutor([makeAgent("echo")], {}, true, undefined, true, new Map(), undefined, undefined, createEventBus());
+		const executor = makeExecutor([makeAgent("echo")], {}, undefined, true, new Map(), undefined, undefined, createEventBus());
 		const ctx = makeMinimalCtx(tempDir);
 		// The executor runs workflow children async by default, so omitting `async` gives an awaited async child.
 		for (const [index, childAsync] of [false, true].entries()) {
@@ -2247,7 +2183,7 @@ if (!fs.existsSync(${JSON.stringify(holdPath)})) { console.log('{}'); } else {
 		const bus = createEventBus();
 		const started: Array<Record<string, unknown>> = [];
 		bus.on(SUBAGENT_ASYNC_STARTED_EVENT, (event) => started.push(event as Record<string, unknown>));
-		const executor = makeExecutor([makeAgent("echo")], {}, false, undefined, true, new Map(), undefined, undefined, bus);
+		const executor = makeExecutor([makeAgent("echo")], {}, undefined, true, new Map(), undefined, undefined, bus);
 		mockPi.onCall({ output: "done" });
 		const params = flattenSubagentToolOptions({ agent: "echo", task: "Run the sanitizer suite", label: "Validate sanitizer tests", async: true });
 		const result = await executor.executePublic("labeled-async-launch", params, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
@@ -2263,7 +2199,7 @@ if (!fs.existsSync(${JSON.stringify(holdPath)})) { console.log('{}'); } else {
 		const bus = createEventBus();
 		const started: Array<Record<string, unknown>> = [];
 		bus.on(SUBAGENT_ASYNC_STARTED_EVENT, (event) => started.push(event as Record<string, unknown>));
-		const executor = makeExecutor([makeAgent("echo")], {}, true, undefined, true, new Map(), undefined, undefined, bus);
+		const executor = makeExecutor([makeAgent("echo")], {}, undefined, true, new Map(), undefined, undefined, bus);
 		mockPi.onCall({ output: "done" });
 		mockPi.onCall({ output: "done" });
 		const result = await executor.executePublic(
@@ -2294,7 +2230,7 @@ if (!fs.existsSync(${JSON.stringify(holdPath)})) { console.log('{}'); } else {
 		};
 		const executor = makeExecutor(
 			[makeAgent("echo", { allowedAgents: ["researcher"] }), makeAgent("researcher")],
-			{}, false, undefined, true, new Map(), undefined, undefined, createEventBus(), undefined, callerRuntime,
+			{}, undefined, true, new Map(), undefined, undefined, createEventBus(), undefined, callerRuntime,
 		);
 		const ctx = makeMinimalCtx(tempDir);
 		mockPi.onCall({ output: "Initial foreground work" });
@@ -2338,7 +2274,7 @@ if (!fs.existsSync(${JSON.stringify(holdPath)})) { console.log('{}'); } else {
 		mockPi.onCall({ stdoutRaw: structuredEvents.map((entry) => JSON.stringify(entry)).join("\n") + "\n", structuredOutputCapture: { ok: true } });
 		mockPi.onCall({ output: "disabled first", writeFiles: [{ path: agentPath, content: definition("later") }] });
 		mockPi.onCall({ output: "disabled resumed" });
-		const executor = makeExecutor([], {}, false, undefined, true, new Map(), undefined, undefined, createEventBus(), (cwd) => discoverAgents(cwd, "project").agents);
+		const executor = makeExecutor([], {}, undefined, true, new Map(), undefined, undefined, createEventBus(), (cwd) => discoverAgents(cwd, "project").agents);
 		const result = await executor.execute(
 			"workflow-inherited-resume-schema",
 			{
@@ -4431,7 +4367,7 @@ if (!fs.existsSync(${JSON.stringify(holdPath)})) { console.log('{}'); } else {
 		assert.equal(mockPi.callCount(), 0);
 	});
 
-	it("applies the foreground timeout default without overriding explicit or agent values", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
+	it("applies the headless timeout default without overriding explicit or agent values", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
 		mockPi.onCall({ output: "package default" });
 		mockPi.onCall({ output: "explicit timeout" });
 		mockPi.onCall({ output: "max runtime alias" });
@@ -4439,43 +4375,46 @@ if (!fs.existsSync(${JSON.stringify(holdPath)})) { console.log('{}'); } else {
 
 		const defaultExecutor = makeExecutor();
 		const defaultResult = await defaultExecutor.execute(
-			"foreground-timeout-default",
+			"headless-timeout-default",
 			{ agent: "echo", task: "Task" },
 			new AbortController().signal,
 			undefined,
 			makeMinimalCtx(tempDir),
 		);
-		assert.equal(defaultResult.details?.timeoutMs, executorMod?.DEFAULT_FOREGROUND_TIMEOUT_MS);
 		assert.equal(defaultResult.details?.timeoutMs, 30 * 60 * 1000);
+		await waitForAsyncResultFile(defaultResult.details.asyncId!);
 
 		const explicitResult = await defaultExecutor.execute(
-			"foreground-timeout-explicit",
-			{ agent: "echo", task: "Task", async: false, timeoutMs: 2_000 },
+			"headless-timeout-explicit",
+			{ agent: "echo", task: "Task", timeoutMs: 2_000 },
 			new AbortController().signal,
 			undefined,
 			makeMinimalCtx(tempDir),
 		);
 		assert.equal(explicitResult.details?.timeoutMs, 2_000);
+		await waitForAsyncResultFile(explicitResult.details.asyncId!);
 
 		const aliasResult = await defaultExecutor.execute(
-			"foreground-timeout-alias",
-			{ agent: "echo", task: "Task", async: false, maxRuntimeMs: 3_000 },
+			"headless-timeout-alias",
+			{ agent: "echo", task: "Task", maxRuntimeMs: 3_000 },
 			new AbortController().signal,
 			undefined,
 			makeMinimalCtx(tempDir),
 		);
 		assert.equal(aliasResult.details?.timeoutMs, 3_000);
+		await waitForAsyncResultFile(aliasResult.details.asyncId!);
 
 		const agentResult = await makeExecutor([
 			makeAgent("echo", { defaultTimeoutMs: 4_000 }),
 		]).execute(
-			"foreground-timeout-agent-default",
-			{ agent: "echo", task: "Task", async: false },
+			"headless-timeout-agent-default",
+			{ agent: "echo", task: "Task" },
 			new AbortController().signal,
 			undefined,
 			makeMinimalCtx(tempDir),
 		);
 		assert.equal(agentResult.details?.timeoutMs, 4_000);
+		await waitForAsyncResultFile(agentResult.details.asyncId!);
 	});
 
 	it("threads the global config timeout default from deps.config, without overriding explicit or agent values", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
@@ -4485,46 +4424,50 @@ if (!fs.existsSync(${JSON.stringify(holdPath)})) { console.log('{}'); } else {
 		mockPi.onCall({ output: "agent over config" });
 		mockPi.onCall({ output: "invalid config ignored" });
 
-		// A global config.timeoutMs replaces the built-in 30-minute foreground backstop.
+		// A global config.timeoutMs replaces the built-in 30-minute headless backstop.
 		const configExecutor = makeExecutor([makeAgent("echo")], { timeoutMs: NINETY_MIN });
 		const configResult = await configExecutor.execute(
 			"config-timeout-default",
-			{ agent: "echo", task: "Task", async: false },
+			{ agent: "echo", task: "Task" },
 			new AbortController().signal,
 			undefined,
 			makeMinimalCtx(tempDir),
 		);
 		assert.equal(configResult.details?.timeoutMs, NINETY_MIN);
+		await waitForAsyncResultFile(configResult.details.asyncId!);
 
 		// An explicit call value still wins over the global config default.
 		const explicitResult = await configExecutor.execute(
 			"config-timeout-explicit",
-			{ agent: "echo", task: "Task", async: false, timeoutMs: 2_000 },
+			{ agent: "echo", task: "Task", timeoutMs: 2_000 },
 			new AbortController().signal,
 			undefined,
 			makeMinimalCtx(tempDir),
 		);
 		assert.equal(explicitResult.details?.timeoutMs, 2_000);
+		await waitForAsyncResultFile(explicitResult.details.asyncId!);
 
 		// An agent frontmatter default still wins over the global config default (single launches).
 		const agentResult = await makeExecutor([makeAgent("echo", { defaultTimeoutMs: 4_000 })], { timeoutMs: NINETY_MIN }).execute(
 			"config-timeout-agent-default",
-			{ agent: "echo", task: "Task", async: false },
+			{ agent: "echo", task: "Task" },
 			new AbortController().signal,
 			undefined,
 			makeMinimalCtx(tempDir),
 		);
 		assert.equal(agentResult.details?.timeoutMs, 4_000);
+		await waitForAsyncResultFile(agentResult.details.asyncId!);
 
 		// An invalid config value is ignored -> falls back to the built-in 30-minute default.
 		const invalidResult = await makeExecutor([makeAgent("echo")], { timeoutMs: -1 }).execute(
 			"config-timeout-invalid",
-			{ agent: "echo", task: "Task", async: false },
+			{ agent: "echo", task: "Task" },
 			new AbortController().signal,
 			undefined,
 			makeMinimalCtx(tempDir),
 		);
-		assert.equal(invalidResult.details?.timeoutMs, executorMod?.DEFAULT_FOREGROUND_TIMEOUT_MS);
+		assert.equal(invalidResult.details?.timeoutMs, 30 * 60 * 1000);
+		await waitForAsyncResultFile(invalidResult.details.asyncId!);
 	});
 
 	it("applies the global config timeout default to foreground workflow scripts", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
@@ -4614,11 +4557,12 @@ if (!fs.existsSync(${JSON.stringify(holdPath)})) { console.log('{}'); } else {
 		assert.equal(readAllCallArgs().length, 0);
 	});
 
-	it("runs omitted async launches in the background when the global default is enabled", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
-		const executor = makeExecutor([makeAgent("echo")], {}, true);
+	it("runs single-agent launches in the background and publishes the result", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
+		mockPi.onCall({ output: "background work finished" });
+		const executor = makeExecutor([makeAgent("echo", { defaultTimeoutMs: 2_000 })]);
 
 		const result = await executor.execute(
-			"global-async-default",
+			"background-default",
 			{ agent: "echo", task: "Task" },
 			new AbortController().signal,
 			undefined,
@@ -4627,46 +4571,11 @@ if (!fs.existsSync(${JSON.stringify(holdPath)})) { console.log('{}'); } else {
 
 		assert.equal(result.isError, undefined);
 		assert.match(result.content[0]?.text ?? "", /Async:/);
-		assert.equal(typeof result.details?.asyncId, "string");
-	});
-
-	it("keeps omitted async launches foreground when the global default is disabled", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
-		mockPi.onCall({ output: "config foreground default finished" });
-		const executor = makeExecutor([makeAgent("echo")], {}, false);
-
-		const result = await executor.execute(
-			"global-foreground-opt-out",
-			{ agent: "echo", task: "Task" },
-			new AbortController().signal,
-			undefined,
-			makeMinimalCtx(tempDir),
-		);
-
-		assert.equal(result.isError, undefined);
-		assert.match(result.content[0]?.text ?? "", /config foreground default finished/);
-		assert.equal(result.details?.asyncId, undefined);
-	});
-
-	it("applies agent frontmatter defaults to single-agent launches", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
-		const executor = makeExecutor([
-			makeAgent("echo", {
-				defaultAsync: true,
-				defaultTimeoutMs: 2_000,
-			}),
-		]);
-
-		const result = await executor.execute(
-			"agent-launch-defaults",
-			{ agent: "echo", task: "Task" },
-			new AbortController().signal,
-			undefined,
-			makeMinimalCtx(tempDir),
-		);
-
-		assert.equal(result.isError, undefined);
-		assert.match(result.content[0]?.text ?? "", /Async:/);
-		assert.equal(typeof result.details?.asyncId, "string");
 		assert.equal(result.details?.timeoutMs, 2_000);
+		assert.ok(result.details?.asyncId);
+		const published = JSON.parse(fs.readFileSync(await waitForAsyncResultFile(result.details.asyncId), "utf8"));
+		assert.equal(published.success, true);
+		assert.equal(published.results[0].output, "background work finished");
 	});
 
 	it("applies agent acceptance defaults and lets explicit calls override them", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
@@ -4698,52 +4607,24 @@ if (!fs.existsSync(${JSON.stringify(holdPath)})) { console.log('{}'); } else {
 		assert.equal(explicit.details?.results?.[0]?.acceptance?.status, "rejected");
 	});
 
-	it("lets agent frontmatter override the global async default", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
-		mockPi.onCall({ output: "agent foreground default finished" });
-		const executor = makeExecutor(
-			[makeAgent("echo", { defaultAsync: false })],
-			{},
-			true,
-		);
+	it("lets an explicit timeout override the agent default in the background", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
+		mockPi.onCall({ output: "explicit timeout finished" });
+		const executor = makeExecutor([makeAgent("echo", { defaultTimeoutMs: 10_000 })]);
 
 		const result = await executor.execute(
-			"agent-foreground-default",
-			{ agent: "echo", task: "Task" },
+			"explicit-launch-timeout",
+			{ agent: "echo", task: "Task", timeoutMs: 5_000 },
 			new AbortController().signal,
 			undefined,
 			makeMinimalCtx(tempDir),
 		);
 
 		assert.equal(result.isError, undefined);
-		assert.match(result.content[0]?.text ?? "", /agent foreground default finished/);
-		assert.equal(result.details?.asyncId, undefined);
-	});
-
-	it("lets explicit single-agent launch values override frontmatter defaults", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
-		mockPi.onCall({ output: "explicit foreground finished" });
-		const executor = makeExecutor([
-			makeAgent("echo", {
-				defaultAsync: true,
-				defaultTimeoutMs: 1,
-			}),
-		]);
-
-		const result = await executor.execute(
-			"explicit-launch-values",
-			{
-				agent: "echo",
-				task: "Task",
-				async: false,
-				timeoutMs: 2_000,
-			},
-			new AbortController().signal,
-			undefined,
-			makeMinimalCtx(tempDir),
-		);
-
-		assert.equal(result.isError, undefined);
-		assert.match(result.content[0]?.text ?? "", /explicit foreground finished/);
-		assert.equal(result.details?.asyncId, undefined);
+		assert.equal(result.details?.timeoutMs, 5_000);
+		assert.ok(result.details?.asyncId);
+		const published = JSON.parse(fs.readFileSync(await waitForAsyncResultFile(result.details.asyncId), "utf8"));
+		assert.equal(published.success, true);
+		assert.equal(published.results[0].output, "explicit timeout finished");
 	});
 
 	it("allows timeout settings for async runs before spawning", { skip: !createSubagentExecutor ? "executor not importable" : undefined }, async () => {
@@ -4751,7 +4632,7 @@ if (!fs.existsSync(${JSON.stringify(holdPath)})) { console.log('{}'); } else {
 
 		const result = await executor.execute(
 			"timeout-async-validation",
-			{ agent: "echo", task: "Task", async: true, timeoutMs: 1_000 },
+			{ agent: "echo", task: "Task", timeoutMs: 1_000 },
 			new AbortController().signal,
 			undefined,
 			makeMinimalCtx(tempDir),
@@ -5057,7 +4938,6 @@ if (!fs.existsSync(${JSON.stringify(holdPath)})) { console.log('{}'); } else {
 				pi: { events: createEventBus(), getSessionName: () => undefined },
 				state: { baseCwd: tempDir, currentSessionId: null, asyncJobs: new Map(), foregroundControls: new Map(), lastForegroundControlId: null },
 				config: {},
-				asyncByDefault: false,
 				watchdog,
 				tempArtifactsDir: tempDir,
 				getSubagentSessionRoot: () => path.join(tempDir, ".pi/subagents", "sessions"),

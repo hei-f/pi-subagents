@@ -42,7 +42,7 @@ describe("async single-agent deadline checkpoint lifecycle", { skip: !available 
 				checkpointBeforeDeadlineMs: outcome === "handoff" ? 20_000 : 5_000,
 			});
 			const result = await executor.execute(`checkpoint-${outcome}`, {
-				agent: "worker", task: "Explore the repository", async: true, clarify: false,
+				agent: "worker", task: "Explore the repository", clarify: false,
 				timeoutMs: 10_000,
 				...(outcome === "handoff" ? { checkpointBeforeDeadlineMs: 5_000 } : {}),
 			}, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
@@ -89,7 +89,7 @@ describe("async single-agent deadline checkpoint lifecycle", { skip: !available 
 		mockPi.onCall({ output: "finished early" });
 		const executor = makeAsyncExecutor([makeAgent("worker")]);
 		const result = await executor.execute("checkpoint-early", {
-			agent: "worker", task: "Explore the repository", async: true, clarify: false,
+			agent: "worker", task: "Explore the repository", clarify: false,
 			timeoutMs: 15_000, checkpointBeforeDeadlineMs: 3_000,
 		}, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
 		const id = result.details?.asyncId;
@@ -115,7 +115,7 @@ describe("async single-agent deadline checkpoint lifecycle", { skip: !available 
 		mockPi.onCall({ steps: [{ waitForPath: path.join(tempDir, "never-released") }] });
 		const executor = makeAsyncExecutor([makeAgent("worker")]);
 		const result = await executor.execute("checkpoint-short-lead", {
-			agent: "worker", task: "Wait", async: true, clarify: false,
+			agent: "worker", task: "Wait", clarify: false,
 			timeoutMs: 800, checkpointBeforeDeadlineMs: 100,
 		}, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
 		const id = result.details?.asyncId;

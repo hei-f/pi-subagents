@@ -92,7 +92,7 @@ if (phase === "old") {
 			assert.match(text, /- global-specialist/);
 			assert.match(text, /- local-specialist/);
 			assert.match(JSON.stringify(listed), /global-specialist/);
-			const firstRun = await tools.get("subagent").execute("immediate", { agent: "global-specialist", task: "Probe", async: false }, new AbortController().signal, undefined, ctx)
+			const firstRun = await tools.get("subagent").execute("immediate", { agent: "global-specialist", task: "Probe" }, new AbortController().signal, undefined, ctx)
 				.then((result) => JSON.stringify(result), (error) => error.message);
 			assert.match(firstRun, /global-specialist/);
 			assert.doesNotMatch(firstRun, /Unknown agent|not found/i);

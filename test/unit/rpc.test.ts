@@ -658,7 +658,7 @@ describe("subagent extension RPC bridge", () => {
 
 		assert.equal(reply.success, true);
 		assert.equal(executed[0]?.workflowScript, "return runs.run('main', { agent: 'worker', task: 'Do work' })");
-		assert.equal(executed[0]?.async, true);
+		assert.equal(executed[0]?.async, undefined);
 		assert.equal("clarify" in executed[0]!, false);
 		assert.equal((reply as { data: { details?: { asyncId?: string } } }).data.details?.asyncId, "run-1");
 
@@ -696,7 +696,7 @@ describe("subagent extension RPC bridge", () => {
 
 		assert.equal(reply.success, true);
 		assert.equal(executedParams.worktree, true);
-		assert.equal(executedParams.async, true);
+		assert.equal(executedParams.async, undefined);
 		bridge.dispose();
 	});
 
@@ -737,7 +737,7 @@ describe("subagent extension RPC bridge", () => {
 		assert.equal(reply.success, true);
 		assert.equal(executedParams.agent, "worker");
 		assert.equal(executedParams.task, "Do work");
-		assert.equal(executedParams.async, true);
+		assert.equal(executedParams.async, undefined);
 		assert.equal(executedParams.output, true);
 		assert.equal(executedParams.workflowScript, undefined);
 		bridge.dispose();
@@ -760,7 +760,7 @@ describe("subagent extension RPC bridge", () => {
 
 		assert.equal(foreground.success, false);
 		assert.equal((foreground as { error: { code: string; message: string } }).error.code, "invalid_params");
-		assert.match((foreground as { error: { message: string } }).error.message, /detached async/);
+		assert.match((foreground as { error: { message: string } }).error.message, /always run in the background/);
 		assert.equal(management.success, false);
 		assert.match((management as { error: { message: string } }).error.message, /does not accept management/);
 		assert.equal(executeCalls, 0);
@@ -1515,12 +1515,12 @@ describe("subagent extension RPC bridge", () => {
 					details: { mode: "single", results: [{ agent: "reviewer", runId: "run-a", usage: childUsage, sessionFile: "/sessions/child-a.jsonl" }] },
 				},
 			},
-			// The same child completing through subagent_wait must not be counted twice.
+			// The same child completing through subagent_workflow must not be counted twice.
 			{
 				type: "message",
 				message: {
 					role: "toolResult",
-					toolName: "subagent_wait",
+					toolName: "subagent_workflow",
 					details: { mode: "single", results: [], completions: [{ mode: "single", runId: "run-a", results: [{ agent: "reviewer", runId: "run-a", usage: childUsage }] }] },
 				},
 			},
@@ -1545,7 +1545,7 @@ describe("subagent extension RPC bridge", () => {
 		const data = (reply as { data: { version: number; parent: Record<string, number>; children: Array<{ agent?: string; runId?: string; usage: Record<string, number> }>; childTotal: Record<string, number>; total: Record<string, number>; unresolvedAsyncChildren: number } }).data;
 		assert.equal(data.version, 1);
 		assert.deepEqual(data.parent, { input: 15, output: 3, cacheRead: 30, cacheWrite: 0, cost: 0.25, turns: 1 });
-		assert.equal(data.children.length, 1, "run identity deduplicates the subagent_wait completion");
+		assert.equal(data.children.length, 1, "run identity deduplicates the subagent_workflow completion");
 		assert.equal(data.children[0]?.agent, "reviewer");
 		assert.equal(data.children[0]?.runId, "run-a");
 		assert.deepEqual(data.childTotal, childUsage);

@@ -12,15 +12,13 @@ clarify → scout → worker → fresh reviewers → worker
 
 Packaged `worker` defaults to fresh context so implementation starts from its assigned brief instead of the parent's unfinished conversation. Packaged `oracle` and `advisor` default to forked context; if the parent has no persisted session file or current leaf yet, that implicit default falls back to `fresh`. Explicit `context`, `context: "profile"`, and global `defaultSubagentContext` still override these profile defaults.
 
-Launch children in the background (`async` follows `asyncByDefault`, normally true) and consume each result at the point a later step depends on it. Native completion wakes the parent session, so the parent returns control instead of sleeping or polling. Use `async: false` only when the parent must block, not for final reviews or gates. When an oracle or advisor reaches an unknown that needs a decision, it asks through supervisor dialogue; use a one-shot oracle call only when one was requested.
-
-A background child awaited by an `async: false` workflow cannot receive a supervisor decision while its parent is blocked in that call. Its native `contact_supervisor` decision or interview request returns a tool error promptly, asking it to report the blocker and partial results and stop. The transport error is not a supervisor reply or approval. Use `async: true` for workflows whose children may need a decision. Progress updates remain non-blocking, and an explicit child `async: true` still returns its launch receipt without being awaited.
+All children run in the background. Native completion wakes the parent session. Use `await runs.run(...)` when a later workflow step needs the result. Children can ask for a decision through `contact_supervisor`.
 
 Child-safety boundaries are enforced at runtime:
 
 - Child context filtering removes parent-only subagent artifacts (hidden orchestration-instruction messages, slash/status/control messages, and the call and result history of the subagent tools) while preserving ordinary prose and unrelated tool calls/results. A forked child sends the history it inherited exactly as the parent sent it, so its first request can reuse the parent's prompt cache; it still cannot launch subagents.
-- By default, a child gets only `subagent_wait`, which waits for its own background work, and the child receives boundary instructions that it is not the parent orchestrator and must not propose or run subagents.
-- The explicit exception is an agent whose resolved builtin `tools` includes `subagent`; that child gets the nine subagent tools, with the same definitions as its parent's, for the fanout work the parent assigned, still bounded by `maxSubagentDepth`. It gets none of the rarely used tools.
+- By default, children have no delegation tools.
+- The explicit exception is an agent whose resolved builtin `tools` includes `subagent`; that child gets the eight subagent tools, with the same definitions as its parent's, for the fanout work the parent assigned, still bounded by `maxSubagentDepth`. It gets none of the rarely used tools.
 
 ### Failed lane recovery and execution-mode boundaries
 
@@ -103,9 +101,7 @@ On Node, each script runs in a new permission-restricted process that can read o
 
 This is a permission layer around the VM, not an OS sandbox: network access stays open on Node 22 and 24, and child launches and `runs.host` commands still run in Pi under their own contracts. Bun has no permission model, so it keeps the in-process worker. If the Node process fails to start, the workflow fails; it never retries in an unrestricted worker.
 
-Omitting a child's `async` preserves awaited final-result semantics, even if the child runs in the background. Explicit child `async: true` intentionally returns after launch: its receipt has `state: "running"`, `ok: false`, an empty `output`, and no completion error or final `outputReference`. `ok` confirms successful child completion, not successful dispatch. It does not confirm that the task's intent was carried out: a child that declines or cannot do the work can still end normally. When later steps depend on the work having happened, give the child an `outputSchema` with an explicit status field (and check `structuredOutput` in the script) or a host-run `gate`, and treat only that verdict as success. Use `runId` and `asyncDir` to inspect the running child; `artifactPaths` may include runtime directories and is not a list of final reports. Reusing the same workflow key returns the same receipt, not a refreshed result.
-
-A workflow can finish dispatch while these children remain running. Its summary and child rows identify that distinction, and launch receipts do not generate child-completion notices. Consume the later child result before treating its work or report as complete.
+`await runs.run(...)` returns the child’s final result. Check `ok` for completion. To verify the task outcome, specify an `outputSchema` and check `structuredOutput`, or use a host-run `gate`.
 
 Validate a script without launching children:
 
@@ -152,7 +148,7 @@ The host resolves the name and validates bounded plain-JSON `args` before starti
 
 ### Approving workflow children in permission extensions
 
-Before a workflow starts a child, pi-subagents makes a nested `subagent_launch` tool call, so permission extensions see it in their `tool_call` handler like any other tool call. This covers every `subagent_workflow` source, `subagent`'s `tasks`, and `options.chain`. The call's input is `{ workflowRunId, key, agent?, task?, cwd?, model?, async?, worktree?, resume?, commands?, output? }`. `cwd` is the absolute directory the child starts in. It is left out for a resumed child, which keeps its earlier directory, and for a child placed on another machine. `commands` lists, in run order, the shell commands the child's `gate`, `acceptance.verify` or agent `acceptance` will run on this machine after the child finishes, each `{ command, cwd?, env? }`. A command's `cwd` is absolute and is left out when the child's is; for a `worktree: true` child it names the source directory, because the worktree does not exist yet. `env` lists only the variables the command sets on top of the parent's environment. `output` is the absolute path of the file the child's `output` writes. The other optional fields appear when the child request sets them. A blocked or failed call stops that child, so its commands never run and its output file is never written; it fails with `Workflow child '<key>' was not started: …` and the block reason. The tool is not declared to the model, and it refuses a call that pi-subagents did not make itself, so a codemode script that finds it with `searchTools()` cannot start a child through it.
+Before a workflow starts a child, pi-subagents makes a nested `subagent_launch` tool call, so permission extensions see it in their `tool_call` handler like any other tool call. This covers every `subagent_workflow` source, `subagent`'s `tasks`, and `options.chain`. The call's input is `{ workflowRunId, key, agent?, task?, cwd?, model?, worktree?, resume?, commands?, output? }`. `cwd` is the absolute directory the child starts in. It is left out for a resumed child, which keeps its earlier directory, and for a child placed on another machine. `commands` lists, in run order, the shell commands the child's `gate`, `acceptance.verify` or agent `acceptance` will run on this machine after the child finishes, each `{ command, cwd?, env? }`. A command's `cwd` is absolute and is left out when the child's is; for a `worktree: true` child it names the source directory, because the worktree does not exist yet. `env` lists only the variables the command sets on top of the parent's environment. `output` is the absolute path of the file the child's `output` writes. The other optional fields appear when the child request sets them. A blocked or failed call stops that child, so its commands never run and its output file is never written; it fails with `Workflow child '<key>' was not started: …` and the block reason. The tool is not declared to the model, and it refuses a call that pi-subagents did not make itself, so a codemode script that finds it with `searchTools()` cannot start a child through it.
 
 A handler may also change `task` or `agent` in place (`event.input.task = …`, `event.input.agent = …`). A freshly launched child then receives the changed text, after `{previous}` is filled in and before any fork preamble is added, and starts as the changed agent, as a direct `subagent` call does. When the child's output comes from its agent's default `output`, the workflow claims the changed agent's file as it does for an agent the script names, one child at a time in launch order: a file another child of the workflow already claimed moves to the child's own file, and any other clash refuses the start. `commands` and `output` in the call are worked out from the agent the script named, so the changed agent's own `defaultAcceptance` commands and default `output` file are not offered; the handler that changes `agent` approves them. Changes to any other field, and to a resumed child's agent or message, are ignored. Handlers run in registration order, so one registered earlier sees the original input.
 
@@ -301,7 +297,6 @@ runner:
   command: /path/to/classify
   args: [--stdin, --json]
   promptDelivery: stdin
-async: true
 systemPromptMode: replace
 inheritProjectContext: false
 inheritGlobalContext: false
@@ -314,7 +309,7 @@ const results = await runs.all(items.map((item) => ({ key: item.key, agent: "cla
 const routed = results.map((r, i) => ({ key: items[i].key, ...JSON.parse(r.output) }));
 ```
 
-Command-runner agents are async-only; workflows launch children async by default, but a direct `async: false` call is refused. The runner gets only the assembled prompt, never a forked transcript, so keep `inheritProjectContext` and `inheritGlobalContext` off unless the command wants that text. See [examples/typed-gate](https://github.com/nicobailon/pi-subagents/tree/main/examples/typed-gate) for a runnable version of both shapes.
+The runner gets only the assembled prompt, never a forked transcript, so keep `inheritProjectContext` and `inheritGlobalContext` off unless the command wants that text. See [examples/typed-gate](https://github.com/nicobailon/pi-subagents/tree/main/examples/typed-gate) for a runnable version of both shapes.
 
 ### Host command steps
 
@@ -337,7 +332,7 @@ const receipt = await runs.steer("writer", "Also check: " + evidence.output, { m
 return { writer: await writer, receipt };
 ```
 
-The receipt state is `queued`, `delivered`, `missed`, or `failed`. For an async child, `delivered` means it consumed the correlated user input; for a foreground child, it means the in-process Pi transport accepted the input, and a foreground `follow_up` reports `queued` once Pi's queue accepts it. It does not mean the model followed it. `missed` means the keyed child became terminal or had no live route before delivery. This first slice uses the existing foreground and async steering transports but does not start steering recovery. Workflow traces include one steering attempt entry and one receipt entry.
+The receipt state is `queued`, `delivered`, `missed`, or `failed`. For an async child, `delivered` means it consumed the correlated user input. It does not mean the model followed it. `missed` means the keyed child became terminal or had no live route before delivery. This first slice uses the existing foreground and async steering transports but does not start steering recovery. Workflow traces include one steering attempt entry and one receipt entry.
 
 Always await or return a `runs.steer` promise. The workflow waits for an observed steering side effect to settle before it exits and rejects fire-and-forget calls. Use ordinary `Promise.race` when the first child or steering receipt should advance the script. There is no callback API or child inbox access.
 
@@ -475,9 +470,7 @@ known, or for explicit emergency hotfix lanes.
 /prompt-workflow review-release-candidate v0.51.0
 ```
 
-For watched same-repo workflows, pass `async:false` only when the parent must block until completion. That blocking mode also shows the live in-chat workflow card. `chatProgress` can force `off` or `live-card` when the automatic policy is not what you want. Blocking workflows default to a 30-minute timeout; async workflows have no default timeout. See the [tool reference](tool-reference.md) for the full parameter list.
-
-Synchronous workflows publish trace and `emit(...)` updates through the tool update callback regardless of `chatProgress`, including RPC/headless and cross-repository runs. These updates include `details.workflow` and `details.workflowChildren`; `chatProgress: "off"` disables the live card, not transport progress. Once a child launches, its running row carries its `agent` and `runId`; for a child running in the background, that `runId` is the id of its run node in the `subagent-async` snapshot. Rows also carry the child's `sessionFile` once its launch resolves one, so a host can follow the child's transcript while it runs; the file may appear only once the child writes its first entry. Running foreground child rows additionally expose bounded `activity` (current tool, timing, and counters), plus resolved model/thinking when available, keyed by `childId`. Activity-only updates coalesce over 100 ms; lifecycle updates remain immediate. Activity clears when children settle, and is not persisted for async workflows. Tool names are limited to 256 UTF-8 bytes and each activity object is below 2 KiB (including JSON escaping); arguments and transcripts are not forwarded.
+Workflows run in the background. Inspect their progress with `subagent_status` or FleetView. See the [tool reference](tool-reference.md) for launch options.
 
 The workflow result text keeps the Return, Emitted, and Console sections, and a failed workflow's error, under 200 KB and 5000 lines, or under `maxOutput` when set. Each call-trace error is cut to 500 characters. A cut adds a `[TRUNCATED: ... - full output at <path>]` line. The full text goes to the workflow `output` file when one is set and the workflow completed, otherwise to `<run>_workflow-result.md` in the run's artifacts directory, outside the `outputs/` tree where children save their reports. That file has the same retention as the other run artifacts: age-based cleanup removes it from temp and session artifact directories, and `artifactDir: "project"` files are kept. The status line, the rest of each trace line, warnings, and output-path mappings are never cut. Async completion notices and `subagent_status` show short previews; a cut preview or async error ends in `…` and names the run's `status.json`, which holds the full `workflow.value`, `workflow.emits`, and `error`.
 
@@ -487,7 +480,7 @@ The legacy `/chain`, `/parallel`, and `/run-chain` commands are not registered.
 
 ## Direct commands
 
-Use `/run <agent> [task] [--bg] [--fork]` for one child.
+Use `/run <agent> [task] [--fork]` for one child.
 
 ## Worktree isolation
 
@@ -511,7 +504,7 @@ Use `baseRef` to branch managed worktrees from `HEAD` or a supported named ref s
 
 Configure the worktree provider, native path layout, base directory, and setup hook in [configuration.md](configuration.md).
 
-Setup waits remain nonblocking and cancellable. Normal cleanup, including detached foreground finalization, waits for the same in-process setup turn rather than retaining worktrees merely because another setup is active. This is not a cross-process lock. Hooks must follow the [finite setup contract](configuration.md#worktreesetuphook).
+Setup waits remain nonblocking and cancellable. Normal cleanup waits for the same in-process setup turn rather than retaining worktrees merely because another setup is active. This is not a cross-process lock. Hooks must follow the [finite setup contract](configuration.md#worktreesetuphook).
 
 ### Lane metadata lifecycle
 
@@ -622,6 +615,6 @@ Then run it through the native adapter:
 /prompt-workflow take-screenshot https://example.com
 ```
 
-The adapter delegates to the named subagent, applies `model`, `skill`, `cwd`, and fork/fresh context metadata, and supports runtime overrides such as `--subagent reviewer`, `--fork`, `--fresh`, and `--bg`.
+The adapter delegates to the named subagent, applies `model`, `skill`, `cwd`, and fork/fresh context metadata, and supports runtime overrides such as `--subagent reviewer`, `--fork`, and `--fresh`.
 
 Prompt templates with `chain:` frontmatter are translated into a workflow script and launched through `/prompt-workflow`; `/chain-prompts` is no longer registered.

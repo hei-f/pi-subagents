@@ -100,6 +100,8 @@ interface SubagentParamsSchema {
 			properties?: {
 				needsAttentionAfterMs?: { minimum?: number };
 				activeNoticeAfterMs?: { minimum?: number };
+				openToolAfterMs?: { minimum?: number };
+				checkInAfterMs?: { minimum?: number };
 				activeNoticeAfterTurns?: { minimum?: number };
 				activeNoticeAfterTokens?: { minimum?: number };
 				failedToolAttemptsBeforeAttention?: { minimum?: number };
@@ -207,10 +209,7 @@ describe("SubagentParams schema", { skip: !schemasAvailable ? "typebox not avail
 		assert.equal((preflight?.properties as JsonSchemaNode | undefined)?.lanes?.maxItems, 64);
 		const chatProgress = SubagentParams?.properties?.chatProgress;
 		assert.equal(chatProgress?.type, "string");
-		assert.deepEqual(chatProgress?.enum, ["auto", "off", "live-card"]);
-		assert.match(String(chatProgress?.description ?? ""), /same Git repository/i);
-		assert.match(String(chatProgress?.description ?? ""), /async:false/);
-		assert.match(String(chatProgress?.description ?? ""), /async: omit or auto\/off/);
+		assert.deepEqual(chatProgress?.enum, ["auto", "off"]);
 		const worktree = SubagentParams?.properties?.worktree;
 		assert.equal(worktree?.type, "boolean");
 		assert.match(String(worktree?.description ?? ""), /each workflow child/i);
@@ -326,8 +325,10 @@ describe("SubagentParams schema", { skip: !schemasAvailable ? "typebox not avail
 
 		const controlSchema = SubagentParams?.properties?.control;
 		assert.ok(controlSchema, "control schema should exist");
-		assert.equal(controlSchema.properties?.needsAttentionAfterMs?.minimum, 1);
+		assert.equal(controlSchema.properties?.needsAttentionAfterMs?.minimum, 0);
 		assert.equal(controlSchema.properties?.activeNoticeAfterMs?.minimum, 1);
+		assert.equal(controlSchema.properties?.openToolAfterMs?.minimum, 0);
+		assert.equal(controlSchema.properties?.checkInAfterMs?.minimum, 0);
 		assert.equal(controlSchema.properties?.activeNoticeAfterTurns?.minimum, 1);
 		assert.equal(controlSchema.properties?.activeNoticeAfterTokens?.minimum, 1);
 		assert.equal(controlSchema.properties?.failedToolAttemptsBeforeAttention?.minimum, 1);

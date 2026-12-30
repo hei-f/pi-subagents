@@ -62,7 +62,7 @@ In `~/.pi/agent/extensions/subagent/config.json` (top-level, not under `subagent
 
 Optionally accept exact response model IDs for an exact provider-qualified launch. Keys use the resolved `provider/model` ID without its thinking suffix; values are arrays of non-empty response ID strings. Alias matching is exact and case-sensitive, with no fuzzy or suffix matching. Empty arrays add no accepted IDs; malformed declarations fail config loading.
 
-This is your explicit assertion that the declared response IDs identify the requested model, not proof from model output. It does not rewrite the outgoing model or provider route, or bypass verification for other routes. Foreground and background runs capture this declaration for launch and retain it on revival, including when no aliases were declared. Changing config affects new independent runs, not the retained declaration. Without a matching declaration, existing strict verification remains unchanged.
+This is your explicit assertion that the declared response IDs identify the requested model, not proof from model output. It does not rewrite the outgoing model or provider route, or bypass verification for other routes. Runs capture this declaration for launch and retain it on revival, including when no aliases were declared. Changing config affects new independent runs, not the retained declaration. Without a matching declaration, existing strict verification remains unchanged.
 
 For a native Pi `model_verification_failed` where your proxy accepts `claude-haiku-4-5` but reports `anthropic.claude-haiku-4-5-20251001-v1:0`, independently confirm your proxy's mapping, then configure:
 
@@ -80,15 +80,15 @@ A local Pi child whose selected model is a virtual model (`pi.registerVirtualMod
 
 ## The subagent tools
 
-Every session declares nine tools, plus `contact_supervisor` (a session that starts with codemode declares two of them; see below): `subagent` starts children, and `subagent_agents`, `subagent_status`, `subagent_steer`, `subagent_resume`, `subagent_stop`, `subagent_wait`, `subagent_reply` and `subagent_workflow` manage them. The [tool reference](tool-reference.md) lists their fields. Each tool declares every field it takes, with a fixed description, so its declaration is the same on every model and never changes during a session, except the last sentence of `subagent_wait`'s description in a session that started with codemode (see below). Parent and child sessions declare the same definitions. With `workflow-scripts` [disabled](#disabledfeatures), `subagent_workflow` is not registered.
+Parent sessions declare eight tools plus `contact_supervisor`. Use `subagent` to start children in the background. The other tools are `subagent_agents`, `subagent_status`, `subagent_steer`, `subagent_resume`, `subagent_stop`, `subagent_reply` and `subagent_workflow`. The [tool reference](tool-reference.md) lists their fields. Disabling [workflow scripts](#disabledfeatures) removes `subagent_workflow`.
 
 The rarely used features (`subagent_schedule`, `subagent_mission` and ten more) have tools of their own that Pi's tool search loads when the model needs them. [Rarely used tools](tool-reference.md#rarely-used-tools) lists them, what loading them costs, and what happens when Pi runs without tool search. A tool whose feature is turned off is not registered; see [`disabledFeatures`](#disabledfeatures) and [`scheduledRuns`](#scheduledruns). Children get none of these tools.
 
-When Pi's codemode is active at a session's first request, the session declares only `subagent` and `subagent_wait` of the nine, plus `contact_supervisor`, about 1,050 tokens per request on Claude. Codemode scripts call the other seven, which stay out of the session's requests, and `subagent_wait`'s description ends with a sentence that names them and says scripts find their fields with `describeTool()` and the rarely used tools with `searchTools()`. Tool search and the rarely used tools work as they do without codemode, so the model can still load one and call it directly. It has to for the calls a script cannot make: `subagent_refine` and the actions the user confirms. The set is chosen at the session's first request, and a resumed or reloaded session keeps the choice its earlier requests show: codemode turning on later keeps all nine declared, because leaving them out at that point makes most providers re-read the whole conversation without the prompt cache. Codemode turning off declares them again, since nothing else could reach them. A child whose tools list `subagent` and `codemode` does the same. A fork keeps all nine declared and sends its parent's declarations first.
+When Pi's codemode is active at the first request, the session declares only `subagent` from this set, plus `contact_supervisor`. The description of `subagent` tells the model how to reach the remaining tools in scripts. Scripts can look up fields with `describeTool()` and discover rarely used tools with `searchTools()`. The model calls `subagent_refine` and actions requiring user confirmation directly. A resumed session keeps its original choice. Enabling codemode later keeps all declarations to preserve the prompt cache. Disabling codemode restores the declarations so every tool stays accessible.
 
-A child whose agent lists `subagent` in `tools`, or sets `allowNestedSubagents`, gets the nine tools (eight when workflow scripts are disabled), with the same definitions as its parent. Any other child gets `subagent_wait` only. In `tools`, `excludeTools` and capability ceilings, the name `subagent` stands for all nine, so agent files don't need to change.
+A child gets the subagent tools only when its agent lists `subagent` in `tools` or sets `allowNestedSubagents`. In `tools`, `excludeTools` and capability ceilings, `subagent` stands for the entire group.
 
-Replies, refusals of 0.90-shaped calls, `subagent_wait` and what codemode scripts can call are in the [tool reference](tool-reference.md).
+Replies, refusals of 0.90-shaped calls and what codemode scripts can call are in the [tool reference](tool-reference.md).
 
 The settings `toolActivation`, `toolDescriptionMode` and `waitTool` were removed. A config that still sets one fails to load, with a message naming what replaces it; delete the key.
 
@@ -98,7 +98,7 @@ The settings `toolActivation`, `toolDescriptionMode` and `waitTool` were removed
 { "pinToolDeclarations": false }
 ```
 
-Pi records each tool definition and prompt section a session declares, and declares any difference again before the next request; a changed definition makes the provider read the whole conversation again without its prompt cache. So by default (`true`) a resumed or reloaded session keeps the `contact_supervisor` definition it already declared, and only a session that never declared it gets the current one. This setting concerns only `contact_supervisor`. The nine subagent tools are not pinned: their declarations never change during a session, and a session from an older version takes them once, as an added tool change at the end of the conversation. On Claude through pi-claude that first request re-sends the earlier conversation without the prompt cache; on the other providers measured, only the new definitions are sent. With `false`, every parent session gets the current definitions (subagent children stay pinned). Restart Pi after changing it.
+Pi records each tool definition and prompt section a session declares, and declares any difference again before the next request; a changed definition makes the provider read the whole conversation again without its prompt cache. So by default (`true`) a resumed or reloaded session keeps the `contact_supervisor` definition it already declared, and only a session that never declared it gets the current one. This setting concerns only `contact_supervisor`. The eight subagent tools are not pinned: their declarations never change during a session, and a session from an older version takes them once, as an added tool change at the end of the conversation. On Claude through pi-claude that first request re-sends the earlier conversation without the prompt cache; on the other providers measured, only the new definitions are sent. With `false`, every parent session gets the current definitions (subagent children stay pinned). Restart Pi after changing it.
 
 ## `disabledFeatures`
 
@@ -106,7 +106,7 @@ Pi records each tool definition and prompt section a session declares, and decla
 { "disabledFeatures": ["watchdog", "panes", "preflight", "lane-metadata", "gates"] }
 ```
 
-Removes feature groups you do not use. A listed feature's tools are not registered, and its fields are refused with an error naming this setting. The check covers the parent's tools, fanout children's tools, RPC, slash commands, prompt templates, scheduled launches, delegated launches, resumed runs whose saved launch enabled `share`, and workflow `runs.run`/`runs.all`/`runs.lanes` children, which are rejected before they launch. The nine tools' descriptions never change with this setting; only `workflow-scripts` removes a tool from them (`subagent_workflow`). Every `/subagents-guide` page starts with a notice: a topic lists what is disabled, and a section points to the `tool-reference` topic for that list. With `workflow-scripts` disabled, the notice also says to use `tasks` or `options.chain` on `subagent` instead. Nothing is disabled by default. An unknown or duplicate feature name fails config loading rather than silently re-enabling every feature.
+Removes feature groups you do not use. A listed feature's tools are not registered, and its fields are refused with an error naming this setting. The check covers the parent's tools, fanout children's tools, RPC, slash commands, prompt templates, scheduled launches, delegated launches, resumed runs whose saved launch enabled `share`, and workflow `runs.run`/`runs.all`/`runs.lanes` children, which are rejected before they launch. The eight tools' descriptions never change with this setting; only `workflow-scripts` removes a tool from them (`subagent_workflow`). Every `/subagents-guide` page starts with a notice: a topic lists what is disabled, and a section points to the `tool-reference` topic for that list. With `workflow-scripts` disabled, the notice also says to use `tasks` or `options.chain` on `subagent` instead. Nothing is disabled by default. An unknown or duplicate feature name fails config loading rather than silently re-enabling every feature.
 
 | Feature | Tools not registered | Fields refused |
 |---|---|---|
@@ -183,7 +183,7 @@ With `"summary"`, a tool result looks like this:
 { "enableSlashCommands": false }
 ```
 
-Set to `false` to register none of the pi-subagents slash commands (`/run`, `/subagents`, `/subagents-fleet`, `/subagents-watchdog`, `/prompt-workflow`, and the rest) and no [`foregroundDetachShortcut`](#foregrounddetachshortcut). The subagent tools, RPC, the async widget, and the extension's other features are unchanged. `/subagents-guide`, `/subagents-doctor` and `/subagents-models` go too, and no tool replaces them. Prompt templates whose frontmatter has `chain:` launch through `/prompt-workflow`, so they stop working too. Defaults to `true`. Restart Pi or run `/reload` after changing it.
+Set to `false` to register none of the pi-subagents slash commands (`/run`, `/subagents`, `/subagents-fleet`, `/subagents-watchdog`, `/prompt-workflow`, and the rest). The subagent tools, RPC, the async widget, and the extension's other features are unchanged. `/subagents-guide`, `/subagents-doctor` and `/subagents-models` go too, and no tool replaces them. Prompt templates whose frontmatter has `chain:` launch through `/prompt-workflow`, so they stop working too. Defaults to `true`. Restart Pi or run `/reload` after changing it.
 
 The package's prompt shortcuts, such as `/parallel-review` and `/review-loop`, are Pi prompt templates, not commands, so this setting leaves them alone. The same goes for its `council-mode` skill and built-in agents. To turn them off, use Pi's package filter for prompts and skills and `disableBuiltins` for the agents, in Pi's `settings.json`. This turns off every prompt, the `council-mode` skill and every built-in agent:
 
@@ -197,22 +197,6 @@ The package's prompt shortcuts, such as `/parallel-review` and `/review-loop`, a
 ```
 
 A `!` entry such as `"!review-loop.md"` drops one file, and `[]` drops all of that type. `subagents.agentOverrides.<name>.disabled: true` turns off one built-in agent instead of all of them ([agents.md](agents.md)). `pi config` toggles the package's prompts and skills interactively.
-
-## `foregroundDetachShortcut`
-
-```json
-{ "foregroundDetachShortcut": "ctrl+b" }
-```
-
-Optionally binds a shortcut that detaches the active foreground single-subagent run without terminating it. The running foreground card shows the configured shortcut beside its live-detail hint. The default is unset, so pi-subagents does not reserve a global key.
-
-Pi binds `Ctrl+B` to editor cursor-left by default. The extension shortcut takes precedence, but Pi reports the conflict at startup. To reserve the key without that warning, override the editor action in `~/.pi/agent/keybindings.json`:
-
-```json
-{
-  "tui.editor.cursorLeft": "left"
-}
-```
 
 ## `orcaProgressTabs` (experimental)
 
@@ -229,14 +213,6 @@ Opt in to a best-effort Orca observer that creates one Orca terminal tab for eac
 The integration is off by default and supports macOS and Linux. It is disabled on Windows. When enabled, `pi-subagents` looks for executable `orca` on `PATH`, or uses the executable path in `PI_SUBAGENT_ORCA_BINARY`. If no executable is available, Orca is not running, the cwd is not an Orca-managed worktree, or `terminal create` fails, the authoritative subagent still runs normally. Tab creation is deliberately best-effort and never changes the child result. A passive observer manifest is also written under `<worktree>/.pi/subagents/views/orca/` when possible so future view surfaces can discover the Orca tab without making Orca authoritative.
 
 Set `enabled` to `false` (or remove the block) as a kill switch. In that state, `pi-subagents` does not invoke `orca` and creates no Orca tabs. The temporary mirror files contain child output, use private file modes where supported, and are removed shortly after the run finishes. Each mirror is capped at 1 MiB. The observer stops accepting progress when the cap or stream backpressure is reached and appends a truncation notice. The viewer removes terminal control sequences with parser state that persists across file reads. On completion, the viewer exits back to the Orca terminal's shell prompt; the tab and its terminal scrollback remain open until the user closes the tab. A successfully completed native Pi run with a recorded session ends with a safely quoted `rm -- <exact-session-path>` command; failed, stopped, timed-out, and sessionless runs do not show the removal command.
-
-## `asyncByDefault`
-
-```json
-{ "asyncByDefault": false }
-```
-
-Workflow script calls use background execution when the request omits `async`. Set `asyncByDefault` to `false` to restore foreground-by-default behavior for tool launches that still use the internal single-run primitive. Callers can still force foreground with `async: false` unless `forceTopLevelAsync` is enabled.
 
 ## `autoResume`
 
@@ -392,7 +368,7 @@ Reports are sent only from an interactive TUI session whose standard output is a
 | failed, partial, or rejected | `error` |
 | stopped or paused | `idle` |
 
-Each record's `title` is the agent names or workflow key, and its `msg` is the current tool while working, or the outcome. Neither includes the task text. Finished runs keep their `done`, `error`, or `idle` record after they leave the async widget, for as long as they are in Fleet's recent history (the last 20 finished runs). Records of runs this session no longer tracks, for example after switching sessions, are cleared. At most 64 records are shown: running and waiting runs first, then finished ones, most recently updated first; older finished records are cleared to make room. When the extension is reloaded or the session is replaced, it clears every record it sent and the new session reports the runs it still tracks. Pi reports its own state on the root record and clears every record, these included, when it quits, suspends with Ctrl+Z, or opens an external editor. After a suspend, this extension sends its records again; after an external editor, each record comes back the next time it changes. Foreground runs are not reported, and tmux drops these sequences unless you configure passthrough.
+Each record's `title` is the agent names or workflow key, and its `msg` is the current tool while working, or the outcome. Neither includes the task text. Finished runs keep their `done`, `error`, or `idle` record after they leave the async widget, for as long as they are in Fleet's recent history (the last 20 finished runs). Records of runs this session no longer tracks, for example after switching sessions, are cleared. At most 64 records are shown: running and waiting runs first, then finished ones, most recently updated first; older finished records are cleared to make room. When the extension is reloaded or the session is replaced, it clears every record it sent and the new session reports the runs it still tracks. Pi reports its own state on the root record and clears every record, these included, when it quits, suspends with Ctrl+Z, or opens an external editor. After a suspend, this extension sends its records again; after an external editor, each record comes back the next time it changes. tmux drops these sequences unless you configure passthrough.
 
 ## `activeRunsPrompt`
 
@@ -412,23 +388,15 @@ Controls how slow result-index scans are logged. Defaults to `"activity"`; valid
 
 The watcher logs `Subagent result scan inspected … scheduled …` through `console.error` whenever a result-index scan passes the slow threshold (500ms). With `"activity"` (default), it logs only scans that inspected or scheduled actual work. Use `"all"` to log every slow scan, including the periodic healthy rescan that inspects zero files while no async runs are pending, or `"off"` to silence slow-scan logging entirely. `"off"` does not disable result delivery or the watcher itself, only its slow-scan log line.
 
-## `forceTopLevelAsync`
-
-```json
-{ "forceTopLevelAsync": true }
-```
-
-Forces depth-0 internal single, parallel, and chain runs into background mode and bypasses launch UI by forcing `clarify: false`. Nested calls keep their own inherited settings.
-
 ## `timeoutMs`
 
 ```json
 { "timeoutMs": 3600000 }
 ```
 
-Global default runtime deadline, in milliseconds, for subagent runs whose call sets no `timeoutMs`. It replaces the built-in 30-minute deadline of foreground launches (single, parallel, chain, and workflow scripts), and it gives single-agent background runs, resumes, and each child of a background chain or parallel run a deadline. For single-agent launches and resumes, selected agent frontmatter `timeoutMs` still wins. Expiring this run-level deadline is terminal.
+Sets the default runtime deadline in milliseconds for single-agent runs, resumes, and each child of a chain or parallel run. An explicit call deadline takes precedence. For single-agent launches and resumes, agent frontmatter `timeoutMs` also overrides this setting. Expiring the deadline ends the run.
 
-With no deadline from the call, the agent or this setting, a background run in an interactive session keeps running. Every 30 minutes while it runs, the parent session gets a check-in such as `worker 1a2b3c4d has been running 30 min. Check it: subagent_status({id:"1a2b3c4d"}); steer or stop it if it's stuck.` The check-in is only a reminder: it doesn't stop the run or mark it as needing attention, and blocking waits keep waiting. It comes through the run's control notices, so `control.enabled: false`, or a `control.notifyOn` without `active_long_running`, turns it off. A session without a UI (`pi -p`, or a child session launching its own subagents) has no one to answer a check-in, so its background runs keep the 30-minute deadline. Foreground runs block the parent's tool call, so they keep theirs too.
+With no deadline from the call, agent or configuration, an interactive run keeps running. By default the parent gets a check-in every 30 minutes. Set [`control.checkInAfterMs`](#control) to change the interval or set it to `0` to turn off check-ins. A check-in leaves the run and its activity state unchanged. Sessions without a UI (such as `pi -p` and child sessions launching their own subagents) keep a 30-minute default deadline.
 
 A run's deadline does not count time a child spends waiting for its supervisor's reply to a `contact_supervisor` decision or interview, or to an `intercom` ask; `progress_update` does not pause it, and the overall deadline of a workflow script stays wall-clock.
 
@@ -446,7 +414,7 @@ Composite async runs (async chains, parallel tasks, and scripted workflows) stay
 
 Optional hard per-tool-call deadline in milliseconds. When configured, a child that emits `tool_execution_start` but not `tool_execution_end` is terminated with `timedOut: true` and a tool-specific error. The effective value is resolved per child: explicit `subagent` call value, then agent frontmatter, then this config value, then `PI_SUBAGENT_TOOL_TIMEOUT_MS`.
 
-Without a configured value, Pi still applies a five-minute hard timeout to known-fast built-in tools: `read`, `grep`, `find`, `ls`, `edit`, `write`, and `structured_output`. Long-running tools such as `bash`, custom tools, and MCP tools do not get a hard default. They get the normal open-tool attention notice after [`control.activeNoticeAfterMs`](#control) and remain bounded by the run-level deadline.
+Without a configured value, Pi still applies a five-minute hard timeout to known-fast built-in tools: `read`, `grep`, `find`, `ls`, `edit`, `write`, and `structured_output`. Long-running tools such as `bash`, custom tools, and MCP tools do not get a hard default. They get the normal open-tool attention notice after [`control.openToolAfterMs`](#control) unless disabled and remain bounded by the run-level deadline.
 
 The tool timer tracks each active `toolCallId` separately and never extends the run-level deadline: when the remaining run budget is shorter, the ordinary run-level timeout wins. `contact_supervisor`, `intercom`, and `subagent` are exempt because their legitimate purpose can be to wait for a human, supervisor, or background run. Use hard tool timeouts only for wedge protection; an elapsed timeout is not a mutation-safe boundary. Configured values must be positive integers no greater than `2147483647`; invalid or out-of-range values are rejected with a visible error rather than silently ignored.
 
@@ -462,30 +430,40 @@ An explicit `subagent` call value wins over this default. Choose a value at leas
 
 ## `control`
 
+To receive a reminder after a tool has been open for 10 minutes and a check-in every hour, use the following settings in `~/.pi/agent/extensions/subagent/config.json`.
+
 ```json
-{ "control": { "needsAttentionAfterMs": 120000, "activeNoticeAfterMs": 600000 } }
+{ "control": { "openToolAfterMs": 600000, "checkInAfterMs": 3600000 } }
 ```
 
-Sets when a child is marked as looking stuck (`needs_attention`) or as long-running (`active_long_running`). A mark shows in run status, the async widget, FleetView, and a foreground run's live progress. Marks are only signals: they never stop, pause, or time out a run. Every field is optional.
+Set either interval to `0` to disable that reminder. To silence both while keeping idle warnings, repeated failure alerts, supervisor requests and completion messages, use this configuration.
+
+```json
+{ "control": { "openToolAfterMs": 0, "checkInAfterMs": 0 } }
+```
+
+Activity marks appear in run status, the async widget and FleetView. They never stop, pause or time out a run. Every field is optional.
 
 | Field | Default | What it does |
 |---|---|---|
-| `enabled` | `true` | `false` turns off these marks and every notice for the run, including the 30-minute check-in described under [`timeoutMs`](#timeoutms). |
-| `needsAttentionAfterMs` | `60000` | A child that has finished its first model response, has no tool open, and shows no activity for this long is marked `needs_attention`. The default grows with the child's thinking level (see below). |
-| `activeNoticeAfterMs` | `240000` | Once a child has run this long, it is marked `active_long_running`. A single tool call open this long marks the child `needs_attention`, once per call; `contact_supervisor`, `intercom`, and `subagent` calls are exempt, because they may be waiting on purpose. |
+| `enabled` | `true` | `false` turns off activity marks and all control notices, including check-ins. |
+| `needsAttentionAfterMs` | `60000` | A child that has finished its first model response, has no tool open, and shows no activity for this long is marked `needs_attention`. Set to `0` to disable idle warnings. The default grows with the child's thinking level (see below). |
+| `activeNoticeAfterMs` | `240000` | Once a child has run this long, it is marked `active_long_running`. |
+| `openToolAfterMs` | `activeNoticeAfterMs` | A tool call open this long marks the child `needs_attention` once per call. Set to `0` to disable this trigger. Calls to `contact_supervisor`, `intercom` and `subagent` are exempt. |
+| `checkInAfterMs` | `1800000` | Interval in milliseconds between check-ins for a running child without a deadline. Set to `0` to disable check-ins. |
 | `activeNoticeAfterTurns` | off | Also mark the child `active_long_running` once it has finished this many model responses. |
 | `activeNoticeAfterTokens` | off | Also mark the child `active_long_running` once it has used this many tokens in total. |
 | `failedToolAttemptsBeforeAttention` | `3` | Mark the child `needs_attention` after this many failed file-changing tool calls in a row, such as `edit`, `write`, or a bash command that writes files. A successful file-changing call, or more than five minutes between failures, starts the count again. |
-| `notifyOn` | both | Which marks are passed on to `notifyChannels`: `active_long_running`, `needs_attention`. A mark left out still shows in status but sends nothing; without `active_long_running`, the 30-minute check-in is not sent either. `[]` sends none. |
+| `notifyOn` | both | Which marks are passed on to `notifyChannels`: `active_long_running`, `needs_attention`. A mark left out still shows in status but sends nothing; without `active_long_running`, check-ins are also suppressed. `[]` sends none. |
 | `notifyChannels` | `event`, `async`, `intercom` | Where passed-on marks go. `event` posts the parent notices described below. `intercom` also sends `needs_attention` marks to the supervisor when the [intercom bridge](#intercombridge) is active. `async` does nothing on its own: with only `async`, a background run still writes the event to its `events.jsonl`, but no notice is sent. `[]` sends nothing. |
 
 A child is marked `active_long_running` at most once, by whichever of the time, turn, or token thresholds is reached first.
 
-Only a background run, including a child of a background workflow, posts notices in the parent session, and only for two things: a `needs_attention` mark and the 30-minute check-in. Each notice wakes the parent. An `active_long_running` mark posts nothing. A foreground run posts no notices: its marks show in its live progress and status.
+A `needs_attention` notice or a periodic check-in wakes the parent. An `active_long_running` mark by itself sends no message.
 
 When `needsAttentionAfterMs` is not set anywhere, the 60-second default is multiplied by the child's thinking level: ×2 at `medium`, ×5 at `high`, and ×10 at `xhigh` or `max`, so an `xhigh` child gets 10 minutes. Other levels keep 60 seconds. Setting `needsAttentionAfterMs`, in this file or on a call, turns this scaling off: the value you set applies at every thinking level.
 
-A call's `options.control` (see [tool-reference.md](tool-reference.md#launch-options)) overrides these values one field at a time; fields it leaves out come from this file, then from the defaults above. A workflow's `options.control` applies to every `runs.run` and `runs.all` child, and a child's own `control` overrides it one field at a time. In this file, a number that is not a positive integer is ignored and the default applies. `disabledFeatures: ["control-overrides"]` removes the per-call option, and this file still applies.
+A call's `options.control` (see [tool-reference.md](tool-reference.md#launch-options)) overrides these values one field at a time; fields it leaves out come from this file, then from the defaults above. A workflow's `options.control` applies to every `runs.run` and `runs.all` child, and a child's own `control` overrides it one field at a time. In this file, numeric values must be positive integers, except that `needsAttentionAfterMs`, `openToolAfterMs` and `checkInAfterMs` also accept zero. Invalid numbers are ignored. `disabledFeatures: ["control-overrides"]` removes the per-call option, and this file still applies.
 
 There is no `control` field in agent frontmatter or `subagents.agentOverrides`. To use different values for one agent's runs, pass `control` on the calls that launch that agent, or launch them from a workflow whose top-level `control` sets the values.
 
@@ -527,9 +505,9 @@ The budget counts single launches, expanded `tasks`/`count`, static chain steps 
 { "maxActiveAsyncRunsPerSession": 4 }
 ```
 
-Optionally caps concurrently active top-level async runs owned by one parent session. Unset or `0` keeps the existing unlimited behavior. A positive integer reserves one slot before an async single, parallel, chain, or workflow creates run artifacts or starts children. Foreground runs and nested/workflow children do not reserve another slot.
+Optionally caps concurrently active top-level async runs owned by one parent session. Unset or `0` keeps the existing unlimited behavior. A positive integer reserves one slot before an async single, parallel, chain, or workflow creates run artifacts or starts children. Nested and workflow children do not reserve another slot.
 
-Queued, running, paused, and needs-attention runs retain capacity. Runner-backed slots release only after terminal logical state and matching observed process-terminal proof from #1030. Missing, malformed, or unknown cleanup proof retains the slot. A terminal async workflow releases after its controller is gone and every launched child is accounted for: awaited foreground children are covered by workflow settlement, while actual background children still require observed process-terminal proof. Three cases release without that proof: a run whose runner failed before child startup, recorded as `not-started` with an error; an async workflow child whose launch failed before any runner existed, recorded as a failed roster step with an error and no status or runner files in its run directory; and the abandoned-slot policy below. Resume transfers the source slot without a second charge. Dismissal and history cleanup do not release capacity.
+Queued, running, paused, and needs-attention runs retain capacity. Runner-backed slots release only after terminal logical state and matching observed process-terminal proof from #1030. Missing, malformed, or unknown cleanup proof retains the slot. A terminal async workflow releases after its controller is gone and every launched child is accounted for: each child runner requires observed process-terminal proof. Three cases release without that proof: a run whose runner failed before child startup, recorded as `not-started` with an error; an async workflow child whose launch failed before any runner existed, recorded as a failed roster step with an error and no status or runner files in its run directory; and the abandoned-slot policy below. Resume transfers the source slot without a second charge. Dismissal and history cleanup do not release capacity.
 
 When the runner is gone but process cleanup proof remains unknown, configure a bounded policy reclaim under `capacity.abandonedSlotReleaseAfterMs`:
 
@@ -606,7 +584,7 @@ export PI_SUBAGENT_PI_BINARY=/path/to/pi-or-wrapper
 
 Overrides the `pi` command pi-subagents spawns for project panes and the profile model probe. On a recognized standalone host (Bun-compiled Pi or pi-rust) it also selects the detached background host executable. That executable must accept Pi's bootstrap arguments and supply its compatible embedded SDK and adjacent release resources; bare Bun is not a substitute. Empty or whitespace-only values are ignored. Failed launches are not retried with another runtime.
 
-Foreground children remain sessions inside the parent. Npm background children retain their Node runner and host-package peer aliases; this variable does not turn npm Pi into a binary-backed runner. See [Standalone background execution](standalone-background.md) for the official tested target.
+Children launched by npm Pi retain their Node runner and host-package peer aliases; this variable does not turn npm Pi into a binary-backed runner. See [Standalone background execution](standalone-background.md) for the official tested target.
 
 ## `PI_PACKAGE_DIR`
 
@@ -622,9 +600,9 @@ Pi's own package/assets root. Npm background children receive the detected npm h
 export PI_SUBAGENTS_PI_CODING_AGENT_PACKAGE_ROOT=/path/to/pi-coding-agent-package
 ```
 
-Overrides host-package discovery for spawned children. Foreground CLI resolution uses this root to locate the `pi` CLI script, and the detached background runner uses it for jiti host resolution and peer-package aliases, so both child kinds agree on one host. The value must be the root of a canonical `@earendil-works/pi-coding-agent` installation (the directory containing its `package.json`, with that package name); both child kinds still validate the package name and its peer packages from that install tree, so a package whose manifest carries a different name is rejected even with the override set. Empty or whitespace-only values are ignored.
+Overrides host-package discovery for spawned children. The detached runner uses this root for jiti host resolution and peer-package aliases. The value must point to the root of a canonical `@earendil-works/pi-coding-agent` installation. The runner validates the package name and peer packages from that installation. Empty or whitespace-only values are ignored.
 
-The default in-process child session loader consults the same discovery. Before falling back to a bare `@earendil-works/pi-coding-agent` import, it resolves the host package root (a verified Pi-owned JavaScript entry, then this override, then any other Pi-owned entry such as an extensionless `.bin/pi` symlink, then the embedding host's dependency, then pi-subagents' own install tree as a last fallback) and imports the host's entry file directly, so children share the host's single SDK instance instead of a second copy. For an embedding host, discovery walks ancestor `node_modules` directories from the host entry's canonical location to find its Pi dependency before using the extension's install tree. Roots whose `package.json` name is not `@earendil-works/pi-coding-agent` are rejected. When this override is selected, an unimportable root is reported instead of falling back to a bare import from a different tree, and foreground CLI resolution fails instead of falling back to another install or `pi` on `PATH`.
+The default in-process child session loader consults the same discovery. Before falling back to a bare `@earendil-works/pi-coding-agent` import, it resolves the host package root (a verified Pi-owned JavaScript entry, then this override, then any other Pi-owned entry such as an extensionless `.bin/pi` symlink, then the embedding host's dependency, then pi-subagents' own install tree as a last fallback) and imports the host's entry file directly, so children share the host's single SDK instance instead of a second copy. For an embedding host, discovery walks ancestor `node_modules` directories from the host entry's canonical location to find its Pi dependency before using the extension's install tree. Roots whose `package.json` name is not `@earendil-works/pi-coding-agent` are rejected. When this override is selected, an unimportable root is reported instead of falling back to a bare import from a different tree,.
 
 ## `intercomBridge`
 

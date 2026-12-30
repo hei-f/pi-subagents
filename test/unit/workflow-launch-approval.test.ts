@@ -25,13 +25,14 @@ it("offers each workflow child start to tool_call handlers and does not start a 
 	const verify = { id: "mark", command: `node -e "require('fs').writeFileSync(process.env.MARKER, 'x')"`, cwd: "sub", env: { MARKER: marker } };
 	const script = (task: string) => `return await runs.run("review", ${JSON.stringify({ agent: "reviewer", task, acceptance: { level: "verified", verify: [verify] }, output })});`;
 	const toolResults: string[] = [];
+	let requested = false;
 	const faux = fauxProvider({ provider: "launch-approval", models: [{ id: "local" }], tokensPerSecond: 100_000 });
 	const respond = (context: { messages: Array<{ role: string; content: unknown }> }) => {
 		const last = context.messages.at(-1)!;
 		const text = JSON.stringify(last.content);
-		if (last.role === "user" && /(background|foreground) review/.test(text)) {
-			const background = text.includes("background review");
-			return fauxAssistantMessage(fauxToolCall("subagent_workflow", { async: background, script: script(background ? "Review in the background" : "Review now") }), { stopReason: "toolUse" });
+		if (last.role === "user" && !requested && text.includes("Run the review.")) {
+			requested = true;
+			return fauxAssistantMessage(fauxToolCall("subagent_workflow", { script: script("Review the changes") }), { stopReason: "toolUse" });
 		}
 		if (last.role === "toolResult") toolResults.push((last.content as Array<{ type: string; text?: string }>).flatMap((block) => block.type === "text" ? [block.text!] : []).join("\n"));
 		return fauxAssistantMessage("ok");
@@ -61,24 +62,22 @@ it("offers each workflow child start to tool_call handlers and does not start a 
 		({ session } = await createAgentSession({ cwd: root, agentDir, settingsManager, resourceLoader, modelRuntime, model: faux.getModel("local"), sessionManager: SessionManager.inMemory(root), noTools: "builtin" }));
 		await session.bindExtensions({});
 
-		// The async workflow starts its child after the subagent call has returned.
-		await session.prompt("Run the background review.");
+		await session.prompt("Run the review.");
+		const deadline = Date.now() + 15_000;
+		while (launches.length === 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
 		assert.equal(launches.length, 1);
 		const { workflowRunId, ...launch } = launches[0]!;
 		assert.deepEqual(launch, {
-			key: "review", agent: "reviewer", task: "Review in the background", cwd: root,
+			key: "review", agent: "reviewer", task: "Review the changes", cwd: root,
 			commands: [{ command: verify.command, cwd: path.join(root, "sub"), env: { MARKER: marker } }],
 			output,
 		});
-		const backgroundRunId = String(workflowRunId);
-		while (!completions.has(backgroundRunId)) await new Promise<void>((resolve) => { completed = resolve; });
-		assert.equal(completions.get(backgroundRunId)!.success, false);
-		assert.match(completions.get(backgroundRunId)!.error!, refusal);
+		const runId = String(workflowRunId);
+		while (!completions.has(runId)) await new Promise<void>((resolve) => { completed = resolve; });
+		assert.equal(completions.get(runId)!.success, false);
+		assert.match(completions.get(runId)!.error!, refusal);
 
-		await session.prompt("Run the foreground review.");
-		assert.equal(launches.length, 2);
-		assert.equal(launches[1]!.task, "Review now");
-		assert.match(toolResults.at(-1)!, refusal);
+		assert.match(toolResults.at(-1)!, /workflow/i);
 		assert.equal(fs.existsSync(marker), false);
 		assert.equal(fs.existsSync(output), false);
 	} finally {

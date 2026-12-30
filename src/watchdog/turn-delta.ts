@@ -171,7 +171,7 @@ function isOrchestrationActivityTool(name: unknown, args: Record<string, unknown
 	if (name === "subagent") return true;
 	if (name === "subagent_status") return args.view !== "children" && args.view !== "debug";
 	if (name === "subagent_workflow") return args.validate !== true;
-	return typeof name === "string" && ["subagent_resume", "subagent_steer", "subagent_stop", "subagent_wait", "subagent_reply"].includes(name);
+	return typeof name === "string" && ["subagent_resume", "subagent_steer", "subagent_stop", "subagent_reply"].includes(name);
 }
 
 /** Only completed, exactly paired native orchestration calls are activity evidence. */

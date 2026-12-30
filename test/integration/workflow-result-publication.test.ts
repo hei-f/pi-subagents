@@ -25,16 +25,16 @@ describe("host workflow result publication", { skip: !available }, () => {
 	it("launches a workflow when the parent tool-call id is multi-kilobyte", async () => {
 		const parentToolCallId = `call_abc__thought__${"A".repeat(10_000)}`;
 		const executor = createSubagentExecutor!({ pi: { events: createEventBus(), getSessionName: () => undefined }, state: { baseCwd: tempDir, currentSessionId: null, asyncJobs: new Map(), foregroundControls: new Map(), lastForegroundControlId: null },
-			config: {}, asyncByDefault: false, tempArtifactsDir: tempDir, getSubagentSessionRoot: () => tempDir, expandTilde: (p: string) => p, discoverAgents: () => ({ agents: [] }),
+			config: {}, tempArtifactsDir: tempDir, getSubagentSessionRoot: () => tempDir, expandTilde: (p: string) => p, discoverAgents: () => ({ agents: [] }),
 		});
-		const launch = await executor.execute(parentToolCallId, { workflowScript: "return 'ok';", async: true, mission: false }, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
+		const launch = await executor.execute(parentToolCallId, { workflowScript: "return 'ok';", mission: false }, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
 		assert.notEqual(launch.isError, true, launch.content[0]?.text);
 		const payload = await readAsyncPayload(launch.details.asyncId!);
 		assert.equal(payload.success, true);
 		assert.match(payload.workflowChildren.parentToolCallId, /^~sha256-[0-9a-f]{64}$/);
 		assert.equal(JSON.parse(fs.readFileSync(path.join(ASYNC_DIR, launch.details.asyncId!, "status.json"), "utf8")).toolCallId, parentToolCallId);
 	});
-	for (const background of [false, true]) it(`reports explicit async children as running after workflow dispatch (async=${background})`, async () => {
+	it("awaits the child result before publishing the workflow result", async () => {
 		const release = path.join(tempDir, "release-child");
 		mockPi.onCall({ steps: [{ waitForPath: release, jsonl: [events.assistantMessage("Final child report")] }] });
 		const notices: Array<{ customType: string; content: string }> = [];
@@ -44,49 +44,37 @@ describe("host workflow result publication", { skip: !available }, () => {
 			watcherRestartTimer: null, resultFileCoalescer: { schedule: () => false, clear() {} },
 		};
 		const pi = { events: createEventBus(), getSessionName: () => undefined, isHeld: () => false, sendMessage(message: { customType: string; content: string }) { notices.push(message); } };
-		const executor = createSubagentExecutor!({ pi, state, config: {}, asyncByDefault: false, tempArtifactsDir: tempDir,
+		const executor = createSubagentExecutor!({ pi, state, config: {}, tempArtifactsDir: tempDir,
 			getSubagentSessionRoot: () => tempDir, expandTilde: (p: string) => p, discoverAgents: () => ({ agents: [makeAgent("worker")] }),
 		});
 		const notifier = registerSubagentNotify(pi, state, { batchConfig: { enabled: false } });
-		let childId: string | undefined;
+		let id: string | undefined;
 		try {
-			const result = await executor.execute("dispatch-reporting", { async: background, mission: false,
-				workflowScript: 'return await runs.run("child", { agent: "worker", task: "Wait for fixture release", async: true });',
+			const result = await executor.execute("await-reporting", { mission: false,
+				workflowScript: 'return await runs.run("child", { agent: "worker", task: "Wait for fixture release" });',
 			}, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
 			assert.notEqual(result.isError, true, result.content[0]?.text);
-			const payload = background ? await readAsyncPayload(result.details.asyncId!) : result.details;
-			const child = payload.workflow.value;
-			childId = child.runId;
-			assert.ok(childId);
-			assert.equal(JSON.parse(fs.readFileSync(path.join(ASYNC_DIR, childId, "status.json"), "utf8")).state, "running");
+			id = result.details.asyncId!;
+			assert.ok(id);
+			await waitForAsyncState(id, (status) => Boolean(status.steps?.find((step) => step.workflowKey === "child" && step.runId)));
+			const status = JSON.parse(fs.readFileSync(path.join(ASYNC_DIR, id, "status.json"), "utf8"));
+			const childId = status.steps.find((step: { workflowKey: string }) => step.workflowKey === "child").runId;
+			assert.equal(status.state, "running");
+			assert.equal(fs.existsSync(path.join(RESULTS_DIR, `${id}.json`)), false);
 			assert.equal(fs.existsSync(path.join(RESULTS_DIR, `${childId}.json`)), false);
-			assert.equal(payload.workflowChildren.children[0].state, "running");
-			assert.equal(child.state, "running");
-			assert.equal(child.ok, false, "ok is reserved for successful child completion");
-			assert.equal(child.output, "");
-			assert.equal(child.error, undefined);
-			assert.equal(child.outputReference, undefined);
-			assert.equal(child.asyncDir, path.join(ASYNC_DIR, childId));
-			assert.equal(payload.workflow.trace.at(-1).state, "started");
 			assert.equal(notices.some((notice) => notice.customType === "subagent-incremental-child-notify"), false);
-			assert.match(background ? payload.summary : result.content[0].text, /dispatch completed.*1 child run remains running/i);
-			if (background) {
-				assert.equal(payload.results[0].state, "running");
-				assert.equal(payload.results[0].success, undefined);
-				assert.equal(payload.results[0].outputState, "absent");
-				assert.equal(payload.results[0].artifactPaths?.outputPath, undefined);
-				await notifier.deliver({ ...payload, sessionId: state.currentSessionId, completionOwnerId: state.completionOwnerId });
-				assert.match(notices.at(-1)!.content, /dispatch complete/);
-				assert.match(notices.at(-1)!.content, /status=running/);
-			}
+			fs.writeFileSync(release, "go");
+			const payload = await readAsyncPayload(id);
+			assert.equal(payload.success, true);
+			assert.equal(payload.workflow.value.output, "Final child report");
+			assert.equal(payload.workflow.value.ok, true);
+			assert.equal(payload.workflowChildren.children[0].state, "completed");
+			assert.equal(payload.workflow.trace.at(-1).state, "completed");
+			await notifier.deliver({ ...payload, sessionId: state.currentSessionId, completionOwnerId: state.completionOwnerId });
+			assert.ok(notices.length > 0);
 		} finally {
 			fs.writeFileSync(release, "go");
-			if (childId) {
-				const final = await readAsyncPayload(childId);
-				assert.equal(final.success, true);
-				assert.equal(final.results[0].output, "Final child report");
-				await waitForAsyncState(childId, (status) => status.processTerminal?.state === "observed");
-			}
+			if (id) await readAsyncPayload(id);
 			notifier.dispose();
 		}
 	});
@@ -110,9 +98,9 @@ describe("host workflow result publication", { skip: !available }, () => {
 		try {
 			const state: SubagentState = { baseCwd: tempDir, currentSessionId: null, asyncJobs: new Map(), foregroundControls: new Map(), lastForegroundControlId: null };
 			const executor = createSubagentExecutor!({ pi: { events: createEventBus(), getSessionName: () => undefined }, state,
-				config: {}, asyncByDefault: false, tempArtifactsDir: tempDir, getSubagentSessionRoot: () => tempDir, expandTilde: (p: string) => p, discoverAgents: () => ({ agents: [] }),
+				config: {}, tempArtifactsDir: tempDir, getSubagentSessionRoot: () => tempDir, expandTilde: (p: string) => p, discoverAgents: () => ({ agents: [] }),
 			});
-			const launch = await executor.execute("workflow-terminal-eperm", { workflowScript: "throw new Error('every child hit a rate limit')", async: true, mission: false }, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
+			const launch = await executor.execute("workflow-terminal-eperm", { workflowScript: "throw new Error('every child hit a rate limit')", mission: false }, new AbortController().signal, undefined, makeMinimalCtx(tempDir));
 			assert.notEqual(launch.isError, true, launch.content[0]?.text);
 			const id = launch.details.asyncId!;
 			await bounded(published.promise);
@@ -185,13 +173,13 @@ describe("host workflow result publication", { skip: !available }, () => {
 		}) as typeof fs.appendFileSync;
 		syncBuiltinESMExports();
 		try {
-			const executor = createSubagentExecutor!({ pi, state, config: {}, asyncByDefault: false, tempArtifactsDir: tempDir,
+			const executor = createSubagentExecutor!({ pi, state, config: {}, tempArtifactsDir: tempDir,
 				getSubagentSessionRoot: () => tempDir, expandTilde: (p: string) => p, discoverAgents: () => ({ agents: [] }),
 				refreshResultDelivery: () => { refreshes++; watcher.refreshResultDelivery(); },
 			});
 			const ctx = makeMinimalCtx(tempDir); ctx.sessionManager.getSessionId = () => sessionId;
 			const script = outcome === "stopped" ? "await new Promise(() => {})" : outcome === "failed" ? "throw new Error('workflow script failed')" : "return 'done'";
-			const launch = await executor.execute("workflow-publication", { workflowScript: `emit('progress'); ${script}`, async: true }, new AbortController().signal, undefined, ctx);
+			const launch = await executor.execute("workflow-publication", { workflowScript: `emit('progress'); ${script}` }, new AbortController().signal, undefined, ctx);
 			assert.notEqual(launch.isError, true);
 			const id = launch.details.asyncId!;
 			watcher.startResultWatcher();

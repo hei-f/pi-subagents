@@ -39,8 +39,6 @@ const DEFAULT_POLL_INTERVAL_MS = 1000;
 export interface SubagentWaitParams {
 	/** Optional run id/prefix to wait for. When omitted, waits across every active run in this session. */
 	id?: string;
-	/** Arm a durable exact-run wake subscription and return immediately. Requires id. */
-	nonBlocking?: boolean;
 	/**
 	 * When true, block until EVERY active run in this session (or matching `id`)
 	 * is terminal. Default false: return when the first tracked run or provider
@@ -89,8 +87,6 @@ export interface SubagentWaitDeps {
 	usageDelivered?: Map<string, Usage>;
 	/** Aborted when the user sends a message; the wait then yields without an error. */
 	userInputSignal?: AbortSignal;
-	/** Arm a durable exact-target wait subscription in a long-lived interactive runtime. */
-	subscribe?: (input: { targetKind: "async" | "foreground"; runId: string; requestedId: string; timeoutMs: number }) => { token: string; expiresAt: number };
 	/** Injectable provider protocol surfaces for deterministic tests. */
 	backgroundWork?: {
 		snapshot(sessionIds: readonly string[], nowMs: number): BackgroundWorkSnapshot;
@@ -215,7 +211,7 @@ function foregroundChildrenNeedingAttention(run: ForegroundResumeRun, indices: S
 function formatForegroundAttention(run: ForegroundResumeRun, children: ReturnType<typeof foregroundChildrenNeedingAttention>, elapsedMs: number): AgentToolResult<Details> {
 	const childList = children.map((child) => `${child.agent}${child.index !== undefined ? `#${child.index}` : ""}`).join(", ");
 	return result(
-		`Waited ${formatDuration(elapsedMs)} for remembered detached foreground run "${run.runId}"; attention required. ${children.length} child run(s) need attention: ${childList}. Reply to any pending supervisor request, then call ${toolCall("subagent_wait", { id: run.runId })} again or inspect status; do not resume or launch a replacement while it remains detached.`,
+		`Waited ${formatDuration(elapsedMs)} for remembered detached foreground run "${run.runId}"; attention required. ${children.length} child run(s) need attention: ${childList}. Reply to any pending supervisor request, then inspect ${toolCall("subagent_status", { id: run.runId })}; do not resume or launch a replacement while it remains detached.`,
 	);
 }
 
@@ -235,7 +231,7 @@ function backgroundWorkIdentity(item: RegisteredBackgroundWorkItem): string {
 
 export function backgroundWorkForSession(deps: Pick<SubagentWaitDeps, "state" | "backgroundWork">, nowMs: number): BackgroundWorkSnapshot {
 	const sessionId = deps.state.currentSessionId;
-	if (!sessionId) throw new Error("subagent_wait requires an active session identity to scope background work safely.");
+	if (!sessionId) throw new Error("Background work tracking requires an active session identity to scope background work safely.");
 	// Providers may key items by the session file path or by getSessionId(); accept both.
 	const piSessionId = deps.state.supervisorOwnerSessionId;
 	const sessionIds = piSessionId ? [sessionId, piSessionId] : [sessionId];
@@ -575,7 +571,7 @@ async function waitForDetachedForegroundRun(
 		}
 		if (now() - startedAt >= timeoutMs) {
 			return windowElapsedResult(
-				`Wait window elapsed after ${formatDuration(timeoutMs)} with remembered foreground run "${run.runId}" still detached. Reply to any pending supervisor request, then call ${toolCall("subagent_wait", { id: run.runId })} again or inspect status; do not resume or launch a replacement while it remains detached.`,
+				`Wait window elapsed after ${formatDuration(timeoutMs)} with remembered foreground run "${run.runId}" still detached. Reply to any pending supervisor request, then inspect ${toolCall("subagent_status", { id: run.runId })}; do not resume or launch a replacement while it remains detached.`,
 				[run.runId],
 			);
 		}
@@ -626,7 +622,7 @@ export async function waitForSubagents(
 	deps: SubagentWaitDeps,
 ): Promise<AgentToolResult<Details>> {
 	if (!deps.state.currentSessionId) {
-		return result("subagent_wait requires an active session identity to scope background work safely.", true);
+		return result("Background work tracking requires an active session identity to scope background work safely.", true);
 	}
 
 	const now = deps.now ?? Date.now;
@@ -635,13 +631,6 @@ export async function waitForSubagents(
 	const startedAt = now();
 	const sessionId = deps.state.currentSessionId;
 	const waitForAll = params.id ? true : params.all === true;
-	if (params.nonBlocking && !params.id) {
-		return result("Non-blocking wait subscriptions require id so the registration can bind one exact run identity.", true);
-	}
-	if (params.nonBlocking && params.all) {
-		return result("nonBlocking cannot be combined with all; subscribe to one exact run id.", true);
-	}
-
 	let active: AsyncRunSummary[];
 	let foreground: ForegroundResumeRun[];
 	let providerSnapshot: BackgroundWorkSnapshot;
@@ -676,17 +665,6 @@ export async function waitForSubagents(
 					`Run "${selected.id}" is terminal. Outcome: ${summarizeTerminalRuns([selected.run])}.${formatCompletionRecovery(completions)}${references.length ? `\n${references.join("\n")}` : ""}`,
 					deps.failOnFailedRuns === true && (selected.run.state === "failed" || selected.run.state === "partial"), completions, deps,
 				);
-			} catch (error) {
-				return result(error instanceof Error ? error.message : String(error), true);
-			}
-		}
-		if (selected && params.nonBlocking) {
-			if (!deps.subscribe) {
-				return result("Non-blocking wait subscriptions require a long-lived interactive subagent runtime; this runtime can only use blocking subagent_wait calls.", true);
-			}
-			try {
-				const registration = deps.subscribe({ targetKind: selected.kind, runId: selected.id, requestedId: params.id, timeoutMs });
-				return result(`Armed wait subscription ${registration.token} for exact ${selected.kind} run ${selected.id}. Returning immediately; this session will be woken on completion, failure, attention, reconciliation failure, or timeout. Inspect armed subscriptions with ${toolCall("subagent_status")}.`);
 			} catch (error) {
 				return result(error instanceof Error ? error.message : String(error), true);
 			}
@@ -758,7 +736,7 @@ export async function waitForSubagents(
 		}
 		if (now() - startedAt >= timeoutMs) {
 			return windowElapsedResult(
-				`Wait window elapsed after ${formatDuration(timeoutMs)} with ${activeInitialRuns.length} async run(s) and ${activeInitialProviderItems.length} provider item(s) still active: ${stillActive}. The work keeps going; call ${toolCall("subagent_wait")} again or inspect ${toolCall("subagent_status")}.`,
+				`Wait window elapsed after ${formatDuration(timeoutMs)} with ${activeInitialRuns.length} async run(s) and ${activeInitialProviderItems.length} provider item(s) still active: ${stillActive}. The work keeps going; inspect ${toolCall("subagent_status")}.`,
 				activeInitialRuns.map((run) => run.id),
 				activeInitialProviderItems,
 			);
@@ -771,7 +749,7 @@ export async function waitForSubagents(
 			providerSnapshot = params.id ? providerSnapshot : backgroundWorkForSession(deps, now());
 			for (const provider of initialProviderNames) {
 				if (!providerSnapshot.providers.includes(provider)) {
-					return result(`Background-work provider '${provider}' disappeared while ${toolCall("subagent_wait")} was tracking its active work; completion cannot be confirmed.`, true);
+					return result(`Background-work provider '${provider}' disappeared while tracking its active work; completion cannot be confirmed.`, true);
 				}
 			}
 			providerActive = providerSnapshot.items;
@@ -807,13 +785,8 @@ export async function waitForSubagents(
 	const supervisorAttentionHint = relevantAttention.some(hasSupervisorTool)
 		? ` Reply to any pending supervisor request. If ${toolCall("subagent_status")} lists no child question, check intercom({ action: "pending" }) because an external intercom tool may own the request.`
 		: "";
-	// Only when watchdog attention alone ended the wait: stopOnAttention: false would have kept blocking.
-	const keepWaitingHint = stopOnAttention && supervisorAttentionHint === ""
-		&& (waitForAll || finishedAsyncCount + providerFinishedCount === 0)
-		? ` These runs are still running and none is waiting on a supervisor reply. To keep waiting through this kind of attention, call ${toolCall("subagent_wait", { stopOnAttention: false })} again; supervisor requests still end that wait.`
-		: "";
 	const attentionNote = relevantAttention.length > 0
-		? ` ${relevantAttention.length} run(s) need attention: ${relevantAttention.map((run) => run.id).join(", ")} —${supervisorAttentionHint} inspect with ${toolCall("subagent_status")} then steer a top-level live async child, resume a paused/completed/failed child, or interrupt explicitly.${keepWaitingHint}`
+		? ` ${relevantAttention.length} run(s) need attention: ${relevantAttention.map((run) => run.id).join(", ")} —${supervisorAttentionHint} inspect with ${toolCall("subagent_status")} then steer a top-level live async child, resume a paused/completed/failed child, or interrupt explicitly.`
 		: "";
 	const stillRunning = active.filter((run) => initialAsyncIds.has(run.id)).length
 		+ providerActive.filter((item) => initialProviderIds.has(backgroundWorkIdentity(item))).length;
@@ -847,7 +820,7 @@ export async function waitForSubagents(
 	const finishedCount = finishedAsyncCount + providerFinishedCount;
 	const subject = initialProviderIds.size === 0 ? "run(s)" : "item(s)";
 	const remainder = stillRunning > 0
-		? ` ${stillRunning} ${subject} still in flight — call ${toolCall("subagent_wait")} again to catch the next one.`
+		? ` ${stillRunning} ${subject} still in flight.`
 		: relevantAttention.length > 0
 			? " No other work is waitable until attention is handled."
 			: initialProviderIds.size === 0 ? " No runs remain in flight." : " No work remains in flight.";

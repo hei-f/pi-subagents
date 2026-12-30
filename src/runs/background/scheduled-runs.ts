@@ -529,7 +529,6 @@ function sanitizeTarget(params: SubagentParamsLike): { target?: ScheduleTarget; 
 	if (params.agent !== undefined || params.task !== undefined) return { error: "schedule.create requires a workflow script (script, file, or the reply's ```js workflow block), e.g. one containing return runs.run('main', { agent, task })." };
 	if (typeof params.workflowScript !== "string" || !params.workflowScript.trim()) return { error: "schedule.create requires a workflow script (script, file, or the reply's ```js workflow block)." };
 	if (params.context === "fork") return { error: "Scheduled runs require fresh context." };
-	if (params.async === false) return { error: "Scheduled runs are always async." };
 	let baseRef: string | undefined;
 	let missionId: string | undefined;
 	try {
@@ -548,7 +547,6 @@ function sanitizeTarget(params: SubagentParamsLike): { target?: ScheduleTarget; 
 function executionParams(schedule: ScheduleRecord, quiet = false): SubagentParamsLike {
 	return {
 		...schedule.target,
-		async: true,
 		context: "fresh",
 		cwd: schedule.cwd,
 		...(schedule.target.missionId === undefined ? { mission: false as const } : {}),

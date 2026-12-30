@@ -21,12 +21,9 @@ import { requestWatchdogPermission, type WatchdogPermissionRequest, type Watchdo
 import { SUBAGENT_WATCHDOG_WARNING_TYPE } from "../../watchdog/types.ts";
 import { captureWatchdogDiffBaseline, createWatchdogDiffTool, WATCHDOG_DIFF_TOOL_NAME } from "../../watchdog/diff-tool.ts";
 import { inheritedNestedRouteOf } from "./nested-events.ts";
-import { createWaitExecute } from "../background/wait-tool.ts";
 import { drainOutstandingWork } from "../background/auto-drain.ts";
 import { MODEL_ONLY_TOOL } from "../../shared/extension-context.ts";
-import { SCRIPT_ONLY_HINT_END, scriptOnlyTools, WAIT_FRONT } from "../../extension/core-tools.ts";
-import { registerFronts } from "../../extension/typed-tools.ts";
-import type { SubagentParamsLike } from "../foreground/subagent-executor.ts";
+import { startedWithCodemode, scriptOnlyTools } from "../../extension/core-tools.ts";
 import {
 	childSupervisorMetadata,
 	evaluateChildToolDiagnostic,
@@ -447,14 +444,12 @@ function prependText<T>(message: T, text: string): T {
  * child left no inherited message, there is no parent prefix to match: the child's own prompt is
  * sent, with the boundary added as a section.
  *
- * A parent that left the `scriptOnlyTools` declarations out of its requests (its `subagent_wait`
- * declaration then ends with `SCRIPT_ONLY_HINT_END`; Pi drops them from every system message) sent
- * them without those, so the fork drops them from the inherited system messages too.
+ * Reproduce the parent’s hidden codemode declarations in the forked prefix.
  */
 export function projectForkRequest<T extends { role: string }>(sent: T[], parentSystem: readonly T[], forkedAt: number, options: { boundary?: string } = {}): T[] {
 	const own = (message: T) => !writtenBefore(message as { timestamp?: unknown }, forkedAt);
 	const parentDeclared = getCurrentTools(parentSystem);
-	const parentHid = parentDeclared.some((tool) => tool.name === "subagent_wait" && tool.description.endsWith(SCRIPT_ONLY_HINT_END));
+	const parentHid = startedWithCodemode(parentSystem);
 	const hidden = new Set(parentHid ? scriptOnlyTools(parentDeclared.map((tool) => tool.name)) : []);
 	const inherited = hidden.size > 0 ? parentSystem.map((message) => withoutDeclarations(message, hidden)) : parentSystem;
 	const messages = hidden.size > 0 ? sent.map((message) => own(message) ? message : withoutDeclarations(message, hidden)) : sent;
@@ -727,7 +722,7 @@ export default function registerSubagentPromptRuntime(pi: ExtensionAPI, config?:
 	if (requestedWatchdogDiff && typeof pi.registerTool === "function") {
 		pi.registerTool(createWatchdogDiffTool(reviewerLaunchBaseline, { workingTreeAtLaunch: true }));
 	}
-	const waitState = config.runtimeState ?? {
+	const drainState = config.runtimeState ?? {
 		baseCwd: "",
 		currentSessionId: null,
 		asyncJobs: new Map(),
@@ -743,13 +738,6 @@ export default function registerSubagentPromptRuntime(pi: ExtensionAPI, config?:
 		resultFileCoalescer: { schedule: () => false, clear: () => {} },
 	} as unknown as SubagentState;
 	const nestedRootRunId = inheritedNestedRouteOf(config)?.rootRunId;
-	if (!config.fanoutChild && typeof pi.registerTool === "function") {
-		const wait = createWaitExecute(pi, waitState, undefined, { nestedRootRunId });
-		registerFronts(pi, [WAIT_FRONT], {
-			flatten: (params) => params as SubagentParamsLike,
-			run: (_id, request, _nested, signal, onUpdate, ctx) => wait({ id: request.id, all: request.all, nonBlocking: request.nonBlocking, timeoutMs: request.timeoutMs, stopOnAttention: request.stopOnAttention }, signal, onUpdate, ctx),
-		});
-	}
 	const supervisorMetadata = childSupervisorMetadata(config);
 	let nativeSupervisorClientRegistered = false;
 	const registerNativeSupervisorClientOnce = (): void => {
@@ -760,8 +748,8 @@ export default function registerSubagentPromptRuntime(pi: ExtensionAPI, config?:
 	const onRuntimeEvent = pi.on as (event: string, handler: (event: unknown, ctx?: ExtensionContext) => unknown) => void;
 	onRuntimeEvent("session_start", (_event: unknown, ctx?: ExtensionContext) => {
 		const sessionManager = (ctx as { sessionManager?: Parameters<typeof resolveCurrentSessionId>[0] } | undefined)?.sessionManager;
-		waitState.currentSessionId = sessionManager ? resolveCurrentSessionId(sessionManager) : null;
-		waitState.supervisorOwnerSessionId = sessionManager?.getSessionId() || null;
+		drainState.currentSessionId = sessionManager ? resolveCurrentSessionId(sessionManager) : null;
+		drainState.supervisorOwnerSessionId = sessionManager?.getSessionId() || null;
 		registerNativeSupervisorClientOnce();
 	});
 	onRuntimeEvent("agent_start", () => {
@@ -774,12 +762,12 @@ export default function registerSubagentPromptRuntime(pi: ExtensionAPI, config?:
 		if ((ctx as { hasUI?: boolean } | undefined)?.hasUI === true) drainObservation?.deny();
 		if (drainObservation) {
 			try {
-				if ((ctx as ExtensionContext)?.sessionManager?.getSessionFile() !== waitState.currentSessionId) drainObservation.deny();
+				if ((ctx as ExtensionContext)?.sessionManager?.getSessionFile() !== drainState.currentSessionId) drainObservation.deny();
 			} catch { drainObservation.deny(); }
 		}
 		config.holdFinalDrain?.(true);
 		try {
-			await drainOutstandingWork({ state: waitState, events: pi.events, nestedRootRunId, hasPendingSupervisorRequest: config.hasPendingSupervisorRequest }, drainObservation);
+			await drainOutstandingWork({ state: drainState, events: pi.events, nestedRootRunId, hasPendingSupervisorRequest: config.hasPendingSupervisorRequest }, drainObservation);
 		} finally {
 			config.holdFinalDrain?.(false);
 		}

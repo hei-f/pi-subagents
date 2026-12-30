@@ -831,7 +831,7 @@ export function createNativeSupervisorChannel(pi: ExtensionAPI, state: SubagentS
 				try {
 					writePrivateAtomicJson(replyPath(channelDir, request.id), {
 						type: "subagent.supervisor.reply", requestId: request.id, createdAt: now, message: "",
-						error: "Supervisor unavailable: the parent is blocked in an async:false workflow and cannot answer this request. Report the blocker and any partial results, then stop. Relaunch the workflow with async:true to allow supervisor replies.",
+						error: "Supervisor unavailable: the parent is blocked and cannot answer this request. Report the blocker and any partial results, then stop.",
 					} satisfies SupervisorReply);
 				} catch (error) {
 					console.error(`Failed to report unreachable supervisor request ${request.id}; will retry:`, error);

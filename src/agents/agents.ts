@@ -164,7 +164,6 @@ export interface AgentConfig {
 	inheritGlobalContext: boolean;
 	inheritSkills: boolean;
 	defaultContext?: AgentDefaultContext;
-	defaultAsync?: boolean;
 	defaultTimeoutMs?: number;
 	defaultToolTimeoutMs?: number;
 	defaultAcceptance?: AcceptanceInput;
@@ -2355,12 +2354,6 @@ function loadAgentsFromDefinitionFiles(files: AgentDefinitionFile[], source: Age
 			: frontmatter.defaultContext === "fresh"
 				? "fresh" as const
 				: undefined;
-		let defaultAsync: boolean | undefined;
-		if (frontmatter.async !== undefined) {
-			if (frontmatter.async === "true") defaultAsync = true;
-			else if (frontmatter.async === "false") defaultAsync = false;
-			else throw new Error(`Agent '${localName}' has invalid async frontmatter; expected true or false.`);
-		}
 		let defaultTimeoutMs: number | undefined;
 		if (frontmatter.timeoutMs !== undefined) {
 			const parsed = Number(frontmatter.timeoutMs);
@@ -2468,7 +2461,6 @@ function loadAgentsFromDefinitionFiles(files: AgentDefinitionFile[], source: Age
 			inheritGlobalContext,
 			inheritSkills,
 			...(defaultContext !== undefined ? { defaultContext } : {}),
-			...(defaultAsync !== undefined ? { defaultAsync } : {}),
 			...(defaultTimeoutMs !== undefined ? { defaultTimeoutMs } : {}),
 			...(defaultToolTimeoutMs !== undefined ? { defaultToolTimeoutMs } : {}),
 			...(defaultAcceptance !== undefined ? { defaultAcceptance } : {}),

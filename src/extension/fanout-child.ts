@@ -7,9 +7,8 @@ import { getArtifactsDir } from "../shared/artifacts.ts";
 import { createSubagentExecutor } from "../runs/foreground/subagent-executor.ts";
 import { restoreForegroundRunHistory } from "../runs/foreground/foreground-history.ts";
 import { resolveCurrentSessionId } from "../shared/session-identity.ts";
-import { createWaitExecute } from "../runs/background/wait-tool.ts";
 import type { ChildRuntimeConfig } from "../runs/shared/child-runtime-config.ts";
-import { inheritedNestedRouteOf, nestedRunNotActiveMessage, readNestedControlRequests, resolveInheritedNestedRoute, type NestedRoute, writeNestedControlResult } from "../runs/shared/nested-events.ts";
+import { nestedRunNotActiveMessage, readNestedControlRequests, resolveInheritedNestedRoute, type NestedRoute, writeNestedControlResult } from "../runs/shared/nested-events.ts";
 import { deliverSubagentIntercomMessageEvent } from "../intercom/result-intercom.ts";
 import { createNativeSupervisorChannel, resolveSupervisorChannelDir } from "../intercom/native-supervisor-channel.ts";
 import { readStatus } from "../shared/utils.ts";
@@ -19,7 +18,7 @@ import { flattenSubagentToolOptions } from "./subagent-options.ts";
 import { coreFronts, launchFacts, scriptOnlyLoadout } from "./core-tools.ts";
 import { registerFronts } from "./typed-tools.ts";
 import { isSubagentToolName } from "../shared/tool-call.ts";
-import { loadConfig, resolveAsyncByDefault } from "./config.ts";
+import { loadConfig } from "./config.ts";
 import { SUBAGENT_ASYNC_STARTED_EVENT, type AsyncStartedEvent, type SubagentState } from "../shared/types.ts";
 import { createChildExternalJobBridgeSweeper } from "../runs/shared/external-job-bridge.ts";
 
@@ -201,8 +200,6 @@ export default function registerFanoutChildSubagentExtension(pi: ExtensionAPI, c
 		pi,
 		state,
 		config,
-		asyncByDefault: resolveAsyncByDefault(config),
-		wait: createWaitExecute(pi, state, undefined, { nestedRootRunId: inheritedNestedRouteOf(childConfig)?.rootRunId }, hasPendingSupervisorRequest),
 		runSupervisorAction: supervisorChannel.runParentAction,
 		tempArtifactsDir: getArtifactsDir(null),
 		getSubagentSessionRoot,

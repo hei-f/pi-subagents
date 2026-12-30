@@ -58,7 +58,6 @@ interface RegisterSlashCommandsModule {
 			watcherRestartTimer: ReturnType<typeof setTimeout> | null;
 			resultFileCoalescer: { schedule(file: string, delayMs?: number): boolean; clear(): void };
 		},
-		options?: { foregroundDetachShortcut?: string },
 	) => { dispose(): void };
 }
 
@@ -655,8 +654,8 @@ describe("slash command custom message delivery", { skip: !available ? "slash-co
 				{ type: "message", message: { role: "toolResult", toolName: "subagent", details: { mode: "single", runId: singleRunId, asyncId: singleRunId, results: [] } } },
 				{ type: "message", message: { role: "toolResult", toolName: "subagent", details: { mode: "chain", runId: chainRunId, asyncId: chainRunId, results: [] } } },
 				{ type: "message", message: { role: "toolResult", toolName: "subagent", details: { mode: "single", runId: runningRunId, asyncId: runningRunId, results: [] } } },
-				// The chain's subagent_wait completion must not be counted again from artifacts.
-				{ type: "message", message: { role: "toolResult", toolName: "subagent_wait", details: { mode: "single", results: [], completions: [{ runId: chainRunId, mode: "chain", results: [
+				// The chain's subagent_workflow completion must not be counted again from artifacts.
+				{ type: "message", message: { role: "toolResult", toolName: "subagent_workflow", details: { mode: "single", results: [], completions: [{ runId: chainRunId, mode: "chain", results: [
 					{ agent: "scout", usage: { input: 10, output: 2, cacheRead: 0, cacheWrite: 0, cost: 0.1, turns: 1 } },
 					{ agent: "worker", usage: { input: 40, output: 8, cacheRead: 0, cacheWrite: 0, cost: 0.4, turns: 3 } },
 				] }] } } },
@@ -684,37 +683,6 @@ describe("slash command custom message delivery", { skip: !available ? "slash-co
 				fs.rmSync(path.join(DIRS.async, runningRunId), { recursive: true, force: true });
 			}
 		});
-	});
-
-	it("registers a configured foreground detach shortcut", async () => {
-		const shortcuts = new Map<string, { handler(ctx: unknown): Promise<void> }>();
-		const sent: unknown[] = [];
-		const state = createState(process.cwd());
-		let detachCalls = 0;
-		state.foregroundControls.set("run-123", {
-			runId: "run-123",
-			mode: "single",
-			updatedAt: Date.now(),
-			detach: () => {
-				detachCalls += 1;
-				return true;
-			},
-		});
-		state.lastForegroundControlId = "run-123";
-
-		registerSlashCommands!({
-			events: createEventBus(),
-			registerCommand() {},
-			registerShortcut(key: string, spec: { handler(ctx: unknown): Promise<void> }) {
-				shortcuts.set(key, spec);
-			},
-			sendMessage(message: unknown) { sent.push(message); },
-		}, state, { foregroundDetachShortcut: "ctrl+b" });
-
-		assert.ok(shortcuts.has("ctrl+b"));
-		await shortcuts.get("ctrl+b")!.handler(createCommandContext());
-		assert.equal(detachCalls, 1);
-		assert.match(String((sent[0] as { content?: unknown }).content ?? ""), /Detached foreground run run-123/);
 	});
 
 	it("preserves /subagents-fleet without reserving a global shortcut by default", () => {
@@ -1148,7 +1116,7 @@ describe("slash command custom message delivery", { skip: !available ? "slash-co
 		await commands.get("run")!.handler("scout", ctx);
 		await new Promise<void>((resolve) => setImmediate(resolve));
 
-		assert.deepEqual(requestedParams, { workflowScript: "return runs.run(\"run\", {\"agent\":\"scout\",\"task\":\"\",\"agentScope\":\"both\"})", async: false });
+		assert.deepEqual(requestedParams, { workflowScript: "return runs.run(\"run\", {\"agent\":\"scout\",\"task\":\"\",\"agentScope\":\"both\"})" });
 		assert.equal(requestedCtx, ctx);
 		assert.equal(sent.length, 2);
 		assert.equal((sent[0] as { display?: boolean }).display, true);
@@ -1292,7 +1260,6 @@ describe("slash command custom message delivery", { skip: !available ? "slash-co
 
 			assert.deepEqual(run.params, {
 				workflowScript: "return runs.run(\"run\", {\"agent\":\"runtime-helper\",\"task\":\"Inspect\",\"agentScope\":\"both\"})",
-				async: false,
 			});
 		});
 	});
@@ -1356,7 +1323,6 @@ Inspect
 			const run = await captureSlashCommandParams("run", "scout[reads=context.md+missing.md] Inspect", root);
 			assert.deepEqual(run.params, {
 				workflowScript: "return runs.run(\"run\", {\"agent\":\"scout\",\"task\":\"[Read from: context.md]\\n\\nInspect\",\"agentScope\":\"both\"})",
-				async: false,
 			});
 		});
 	});
@@ -1552,7 +1518,7 @@ Inspect
 `, "utf-8");
 
 			const run = await captureSlashCommandParams("run", "code-analysis.scout Investigate", root);
-			assert.deepEqual(run.params, { workflowScript: "return runs.run(\"run\", {\"agent\":\"code-analysis.scout\",\"task\":\"Investigate\",\"agentScope\":\"both\"})", async: false });
+			assert.deepEqual(run.params, { workflowScript: "return runs.run(\"run\", {\"agent\":\"code-analysis.scout\",\"task\":\"Investigate\",\"agentScope\":\"both\"})" });
 
 			await withIsolatedHome(async () => {
 				const commands = new Map<string, RegisteredSlashCommand>();

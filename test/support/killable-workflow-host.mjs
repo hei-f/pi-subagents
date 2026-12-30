@@ -1,6 +1,6 @@
 // A separate Pi-like owner process for an async workflow, so a test can SIGKILL it mid-run.
 // It installs the scripted child sessions itself and shares the test's MOCK_PI_QUEUE_DIR, so its
-// foreground children and its background runners replay the queue the test scripts.
+// child runners replay the queue the test scripts.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,13 +14,12 @@ if (!process.env.MOCK_PI_QUEUE_DIR) throw new Error("killable-workflow-host need
 setChildSessionFactory(createFakeChildSessions(() => process.env.MOCK_PI_QUEUE_DIR).factory);
 setChildSessionFactoryModule(path.join(path.dirname(fileURLToPath(import.meta.url)), "runner-child-session-factory.ts"));
 
-const agents = [makeAgent("echo"), makeAgent("bg", { defaultAsync: true })];
+const agents = [makeAgent("echo"), makeAgent("bg")];
 const state = { baseCwd: cwd, currentSessionId: null, asyncJobs: new Map(), foregroundControls: new Map(), lastForegroundControlId: null };
 const executor = createSubagentExecutor({
 	pi: { events: createEventBus(), getSessionName: () => undefined, sendMessage: () => {} },
 	state,
 	config: {},
-	asyncByDefault: false,
 	tempArtifactsDir: cwd,
 	getSubagentSessionRoot: () => path.join(cwd, "sessions"),
 	expandTilde: (value) => value,

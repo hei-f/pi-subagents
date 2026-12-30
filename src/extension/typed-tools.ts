@@ -43,7 +43,7 @@ export interface FrontDeps {
 	renderResult?(tool: string, ...args: Parameters<NonNullable<ToolDefinition<TSchema, Details>["renderResult"]>>): Component;
 	/** The call row of each tool, by tool name. */
 	renderCall?(tool: string, args: Record<string, unknown>, theme: Parameters<NonNullable<ToolDefinition<TSchema, Details>["renderCall"]>>[1]): Component;
-	/** Fact lines a successful reply ends with, such as how to continue a finished foreground run. */
+	/** Fact lines appended to a successful reply. */
 	facts?(tool: string, request: SubagentParamsLike, result: AgentToolResult<Details>, ctx: ExtensionContext): string[];
 }
 
@@ -59,8 +59,7 @@ export const scriptPath = (file: string): string => /[\\/]/.test(file) ? file : 
 const defined = (fields: Record<string, unknown>): Record<string, unknown> => Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
 
 /**
- * A codemode script has no reply to read a ```js block from and nobody to answer a confirm dialog,
- * and a foreground child would outlive the script. Returns the request a script may run, or why not.
+ * A codemode script has no reply to read a ```js block from and nobody to answer a confirm dialog. Returns the request a script may run, or why not.
  */
 function scriptRequest(label: string, request: SubagentParamsLike, authorityPolicy: AuthorityPolicyConfig | undefined): SubagentParamsLike | string {
 	if (request.workflow === true && request.workflowScript === undefined) {
@@ -73,10 +72,7 @@ function scriptRequest(label: string, request: SubagentParamsLike, authorityPoli
 			? `${label} cannot run from a codemode script: authorityPolicy.${authority.authority} is "confirm", so it would wait for the user to confirm.`
 			: request;
 	}
-	if (request.async === false) {
-		return `${label} launches from a codemode script must be async: omit async or pass async:true. A foreground child would block the script until it finished, and be cancelled when the script ends.`;
-	}
-	return { ...request, async: true };
+	return request;
 }
 
 function toolLabel(name: string): string {

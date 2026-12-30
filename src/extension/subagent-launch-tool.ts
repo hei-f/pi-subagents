@@ -10,7 +10,6 @@ const parameters = Type.Object({
 	task: Type.Optional(Type.String()),
 	cwd: Type.Optional(Type.String()),
 	model: Type.Optional(Type.String()),
-	async: Type.Optional(Type.Boolean()),
 	worktree: Type.Optional(Type.Boolean()),
 	resume: Type.Optional(Type.String()),
 	commands: Type.Optional(Type.Array(Type.Object({

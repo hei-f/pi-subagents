@@ -18,7 +18,7 @@ function host() {
 	const state: SubagentState = { baseCwd: tempDir, currentSessionId: null, asyncJobs: new Map(), foregroundControls: new Map(), lastForegroundControlId: null };
 	const executor = createSubagentExecutor({
 		pi: { events, getSessionName: () => undefined, sendMessage() {} } as ExtensionAPI,
-		state, config: {}, asyncByDefault: false, tempArtifactsDir: tempDir,
+		state, config: {}, tempArtifactsDir: tempDir,
 		getSubagentSessionRoot: () => tempDir, expandTilde: (value) => value,
 		discoverAgents: () => ({ agents: [makeAgent("worker") as AgentConfig] }),
 	});
@@ -146,8 +146,8 @@ describe("direct RPC correlation", () => {
 		mockPi.onCall({ output: "workflow child complete" });
 		const parentToolCallId = `workflow-${randomUUID()}`;
 		const launched = await runtime.executor.execute(parentToolCallId, {
-			workflowScript: 'return await runs.run("child", { agent: "worker", task: "Do work", async: true, context: "fresh", acceptance: false });',
-			async: true, mission: false,
+			workflowScript: 'return await runs.run("child", { agent: "worker", task: "Do work", context: "fresh", acceptance: false });',
+			mission: false,
 		}, new AbortController().signal, undefined, runtime.ctx);
 		assert.equal(launched.isError, undefined);
 		const parentId = launched.details.asyncId;
@@ -156,9 +156,9 @@ describe("direct RPC correlation", () => {
 		assert.equal(result.success, true);
 		const childId = status(parentId).steps?.[0]?.runId;
 		assert.ok(childId);
-		const childResult = JSON.parse(fs.readFileSync(await waitForAsyncResultFile(childId), "utf8"));
+		const childResult = result.workflow.value;
 		await waitFor(() => status(childId).processTerminal?.state === "observed");
-		assert.equal(childResult.results[0].output, "workflow child complete");
+		assert.equal(childResult.output, "workflow child complete");
 		const child = status(childId);
 		assert.equal(child.parentWorkflowRunId, parentId);
 		assert.ok(child.toolCallId);

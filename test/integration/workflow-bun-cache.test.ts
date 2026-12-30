@@ -66,7 +66,7 @@ test("the published extension completes async workflows with a warm Bun cache", 
 		// Test adapter only: invoke actual registered tool implementations without a
 		// provider/model, while exercising the complete bundled module graph.
 		return `
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import registerSubagents from ${JSON.stringify(pathToFileURL(path.resolve(packageRoot, entry)).href)};
 export default function(pi) {
   const tools = new Map();
@@ -79,20 +79,23 @@ export default function(pi) {
       if (!process.versions.bun) throw new Error("The test binary must use Bun");
       const signal = new AbortController().signal;
       const launched = await tools.get("subagent_workflow").execute("cache-package-launch", {
-        file:${JSON.stringify(workflow)}, async:true, cwd:${JSON.stringify(root)}, options:{mission:false}
+        file:${JSON.stringify(workflow)}, cwd:${JSON.stringify(root)}, options:{mission:false}
       }, signal, undefined, ctx);
       if (launched.isError) throw new Error("Workflow launch failed");
       const id = launched.details?.runId || launched.details?.asyncId;
       if (!id) throw new Error("Workflow launch did not return a run id");
-      const finished = await tools.get("subagent_wait").execute("cache-package-wait", {id, timeoutMs:5000}, signal, undefined, ctx);
-      const completed = finished.details?.completions;
-      if (completed?.length !== 1) throw new Error("Expected one terminal workflow result");
-      const result = completed[0];
-      writeFileSync(${JSON.stringify(resultFile)}, JSON.stringify({state:result.state, success:result.success, inventoryComplete:result.workflowChildren?.inventoryComplete}));
+      const deadline = Date.now() + 5000;
+      let result;
+      do {
+        result = JSON.parse(readFileSync(launched.details.asyncDir + "/status.json", "utf8"));
+        if (result.endedAt) break;
+        await new Promise(resolve => setTimeout(resolve, 25));
+      } while (Date.now() < deadline);
+      writeFileSync(${JSON.stringify(resultFile)}, JSON.stringify({state:result.state, value:result.workflow?.value?.value, inventoryComplete:result.workflowChildren?.inventoryComplete}));
       process.exit(0);
     } catch (error) { console.error(error); process.exit(1); }
   });
 }
 `;
-	}, (result, phase) => assert.deepEqual(JSON.parse(result), { state: "complete", success: true, inventoryComplete: true }, `${phase}: a launch acknowledgement is not terminal workflow success`));
+	}, (result, phase) => assert.deepEqual(JSON.parse(result), { state: "complete", value: 42, inventoryComplete: true }, `${phase}: a launch acknowledgement is not terminal workflow success`));
 });

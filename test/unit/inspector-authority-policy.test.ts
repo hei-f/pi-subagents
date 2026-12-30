@@ -30,7 +30,6 @@ function createExecutor(authorityPolicy?: AuthorityPolicyConfig, childSafe = fal
 		state: createState(),
 		config: { maxSubagentDepth: 2, control: {}, intercomBridge: {}, ...(authorityPolicy ? { authorityPolicy } : {}) } as any,
 		...(childSafe ? { allowMutatingManagementActions: false } : {}),
-		asyncByDefault: false,
 		tempArtifactsDir: os.tmpdir(),
 		getSubagentSessionRoot: () => os.tmpdir(),
 		expandTilde: (value) => value,

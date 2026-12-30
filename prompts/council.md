@@ -64,7 +64,7 @@ loop.
    known advisor context modes, and pass cap.
 2. Tell the user the roster, context modes, and pass cap.
 3. Launch one async workflow for Pass 1: write a ```` ```js workflow ```` block
-   in your reply and call `subagent_workflow({ async: true })` in the same reply.
+   in your reply and call `subagent_workflow({})` in the same reply.
    Use `runs.all` with stable keys, `phase: "Council pass 1"`, concise labels,
    and `output: false` unless separate artifacts are useful. Give native Pi
    advisors `outputSchema: pass1OutputSchema` (below). Set `context` only when

@@ -13,13 +13,12 @@ describe("public subagent execution normalization", () => {
 		assert.deepEqual(normalizePublicSubagentExecution({ workflow: "workflows/review.js", args: { task: "review" } }), { ok: true, params: { workflow: "workflows/review.js", args: { task: "review" } } });
 		assert.deepEqual(normalizePublicSubagentExecution({ workflow: true, maxSubagentSpawnsPerRun: 8, preflight: { version: 1, lanes: [] } }), { ok: true, params: { workflow: true, maxSubagentSpawnsPerRun: 8, preflight: { version: 1, lanes: [] } } });
 		const task = "Use `quotes`\nand newlines";
-		assert.deepEqual(normalizePublicSubagentExecution({ agent: " worker ", task, context: "fresh", async: false }), {
+		assert.deepEqual(normalizePublicSubagentExecution({ agent: " worker ", task, context: "fresh" }), {
 			ok: true,
 			params: {
 				agent: "worker",
 				task,
 				context: "fresh",
-				async: false,
 				output: true,
 			},
 		});
@@ -30,11 +29,10 @@ describe("public subagent execution normalization", () => {
 				output: true,
 			},
 		});
-		assert.deepEqual(normalizePublicSubagentExecution({ agent: "worker", async: true, baseRef: "@/foo" }), {
+		assert.deepEqual(normalizePublicSubagentExecution({ agent: "worker", baseRef: "@/foo" }), {
 			ok: true,
 			params: {
 				agent: "worker",
-				async: true,
 				baseRef: "@/foo",
 				output: true,
 			},

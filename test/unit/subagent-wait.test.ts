@@ -11,7 +11,6 @@ import { completionArchivePath } from "../../src/runs/background/completion-repl
 import { createRunFanoutBudget } from "../../src/runs/shared/run-fanout-budget.ts";
 import { waitForSubagents, type SubagentWaitDeps } from "../../src/runs/background/subagent-wait.ts";
 import { recordWaitCompletion } from "../../src/runs/background/wait-completions.ts";
-import { createWaitExecute } from "../../src/runs/background/wait-tool.ts";
 import { DIRS, type AsyncStatus, type SubagentState } from "../../src/shared/types.ts";
 import { recoveryDescriptorPath } from "../../src/runs/shared/run-launch-folder.ts";
 import { writeFileCreatingDir } from "../support/helpers.ts";
@@ -410,7 +409,7 @@ describe("subagent wait action", () => {
 
 			const text = textOf(result);
 			assert.match(text, /Reply to the supervisor request first/);
-			assert.match(text, /wait with subagent_wait\(\{id:/);
+			assert.match(text, /Use subagent_status\(\{id:/);
 			assert.match(text, /do not resume or launch a replacement/);
 			assert.doesNotMatch(text, /Resume-first/);
 		} finally {
@@ -488,14 +487,14 @@ describe("subagent wait action", () => {
 			}), "utf-8");
 		};
 		const pi = { events: { on: () => () => {} }, on: () => {} } as never;
-		const wait = createWaitExecute(pi, makeState("sess-1"));
+		const deps = { state: makeState("sess-1"), usageRecorder: pi, usageDelivered: new Map() };
 
 		// An interrupt publishes a paused result before the children report their usage.
 		publish("paused");
-		const paused = await wait({ id: runId }, undefined, undefined, undefined);
+		const paused = await waitForSubagents({ id: runId }, undefined, deps);
 		publish("complete", { input: 100, output: 50, cacheRead: 0, cacheWrite: 0, cost: 0.001, turns: 1 });
-		const final = await wait({ id: runId }, undefined, undefined, undefined);
-		const repeated = await wait({ id: runId }, undefined, undefined, undefined);
+		const final = await waitForSubagents({ id: runId }, undefined, deps);
+		const repeated = await waitForSubagents({ id: runId }, undefined, deps);
 
 		assert.equal(paused.usage, undefined);
 		assert.equal(final.usage?.totalTokens, 150);
@@ -540,7 +539,7 @@ describe("subagent wait action", () => {
 		}
 	});
 
-	it("records through the wait tool only each run's undelivered per-model usage", async () => {
+	it("records only each run's undelivered per-model usage", async () => {
 		const runId = `run-record-delta-${randomUUID()}`;
 		const publish = (state: AsyncStatus["state"], input: number, output: number): void => {
 			writeStatus(DIRS.async, runId, state, { sessionId: "sess-1" });
@@ -557,13 +556,13 @@ describe("subagent wait action", () => {
 		};
 		const records: Array<{ provider: string; model: string; usage: { input: number; output: number }; note?: string }> = [];
 		const pi = { events: { on: () => () => {} }, on: () => {}, appendUsage: (record: (typeof records)[number]) => records.push(record) } as never;
-		const wait = createWaitExecute(pi, makeState("sess-1"));
+		const deps = { state: makeState("sess-1"), usageRecorder: pi, usageDelivered: new Map() };
 
 		publish("paused", 40, 20);
-		await wait({ id: runId }, undefined, undefined, undefined);
+		await waitForSubagents({ id: runId }, undefined, deps);
 		publish("complete", 100, 50);
-		const final = await wait({ id: runId }, undefined, undefined, undefined);
-		const repeated = await wait({ id: runId }, undefined, undefined, undefined);
+		const final = await waitForSubagents({ id: runId }, undefined, deps);
+		const repeated = await waitForSubagents({ id: runId }, undefined, deps);
 
 		assert.deepEqual(records.map(({ provider, model, usage, note }) => ({ provider, model, input: usage.input, output: usage.output, note })), [
 			{ provider: "openai", model: "gpt-5", input: 40, output: 20, note: `worker ${runId}` },
@@ -801,24 +800,6 @@ describe("subagent wait action", () => {
 		} finally {
 			fs.rmSync(root, { recursive: true, force: true });
 		}
-	});
-
-	it("tells the caller how to wait through attention that is not a supervisor request", async (t) => {
-		const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-wait-attn-hint-"));
-		t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-		const asyncRoot = path.join(root, "runs");
-		const state = makeState("sess-1");
-		const hint = /still running and none is waiting on a supervisor reply\. To keep waiting through this kind of attention, call subagent_wait\(\{stopOnAttention:false\}\) again/;
-
-		writeStatus(asyncRoot, "run-a", "running", { sessionId: "sess-1", pid: 999999, activityState: "needs_attention", currentTool: "bash" });
-		const watchdog = await waitForSubagents({ id: "run-a" }, undefined, baseDeps(root, state));
-		assert.match(textOf(watchdog), /attention required/);
-		assert.match(textOf(watchdog), hint);
-
-		writeStatus(asyncRoot, "run-a", "running", { sessionId: "sess-1", pid: 999999, activityState: "needs_attention", currentTool: "contact_supervisor" });
-		const supervisor = await waitForSubagents({ id: "run-a" }, undefined, baseDeps(root, state));
-		assert.match(textOf(supervisor), /Reply to any pending supervisor request/);
-		assert.doesNotMatch(textOf(supervisor), hint);
 	});
 
 	it("still stops tolerant waits for supervisor attention", async () => {

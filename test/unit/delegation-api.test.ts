@@ -216,8 +216,6 @@ describe("public subagent delegation contract", () => {
 			artifacts: true,
 			delegatedThinkingOverride: "high",
 			delegatedAllowZeroToolBudget: true,
-			async: false,
-			foregroundOnly: true,
 			clarify: false,
 		});
 		bridge.dispose();

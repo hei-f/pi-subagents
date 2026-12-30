@@ -24,7 +24,6 @@ import {
 	WIDGET_KEY,
 } from "../shared/types.ts";
 import { previewDisplayText, sanitizeDisplayText, truncateDisplayText } from "../shared/display-text.ts";
-import { formatShortcutLabel } from "../shared/shortcuts.ts";
 import { formatTokens, formatUsage, formatDuration, formatModelThinking, formatToolCall, shortenPath } from "../shared/formatters.ts";
 import { formatToolUseStat, formatTurnWords, runFactParts } from "../shared/run-facts.ts";
 import { getDisplayItems, getSingleResultOutput, PROMPT_REDACTED } from "../shared/utils.ts";
@@ -107,7 +106,6 @@ const CALL_ROW_FIELDS: Record<string, (args: Record<string, unknown>) => Array<s
 	subagent_steer: (args) => [shortId(args.id)],
 	subagent_resume: (args) => [shortId(args.id)],
 	subagent_stop: (args) => [args.interrupt === true ? "interrupt" : undefined, shortIds(args.ids)],
-	subagent_wait: (args) => [shortId(args.id) ?? (args.all === true ? "all" : undefined)],
 	subagent_reply: (args) => [shortId(args.replyTo)],
 	subagent_schedule: (args) => [text(args.name) ?? shortId(args.id)],
 	subagent_mission: (args) => [text(args.missionId) ?? named(args.mission, "title")],
@@ -139,12 +137,6 @@ export function liveDetailHintText(): string {
 
 function workflowDetailHintText(): string {
 	return expandKeyHint("for details");
-}
-
-function foregroundSingleHintText(shortcut?: string): string {
-	if (!shortcut) return liveDetailHintText();
-	const label = formatShortcutLabel(shortcut);
-	return `${liveDetailHintText()} · ${label} to run in background`;
 }
 
 function getTermWidth(): number {
@@ -3742,7 +3734,6 @@ function renderSingleCompact(
 	theme: Theme,
 	layout: MainWindowRenderLayout,
 	frame?: number,
-	foregroundDetachShortcut?: string,
 ): Component {
 	const output = r.truncation?.text || getSingleResultOutput(r);
 	const progress = r.progress || r.progressSummary;
@@ -3769,7 +3760,7 @@ function renderSingleCompact(
 		for (const nestedLine of formatNestedWidgetLines(r.children, theme, width, false, progressSnapshotNow)) {
 			c.addChild(new Text(truncLine(`${detailIndent}${nestedLine}`, width), 0, 0));
 		}
-		c.addChild(new Text(truncLine(theme.fg("accent", `${detailIndent}${foregroundSingleHintText(foregroundDetachShortcut)}`), width), 0, 0));
+		c.addChild(new Text(truncLine(theme.fg("accent", `${detailIndent}${liveDetailHintText()}`), width), 0, 0));
 		if (r.artifactPaths) c.addChild(new Text(truncLine(theme.fg("dim", `${detailIndent}output: ${shortenPath(r.artifactPaths.outputPath)}`), width), 0, 0));
 		return c;
 	}
@@ -4122,7 +4113,6 @@ export function renderSubagentResult(
 	theme: Theme,
 	frame?: number,
 	rendererConfig?: MainWindowRendererConfig,
-	foregroundDetachShortcut?: string,
 ): Component {
 	const layout = resolveMainWindowRenderLayout(rendererConfig);
 	const compact = (component: Component): Component => capCompactMainWindowResult(component, layout, theme, !options.expanded);
@@ -4159,9 +4149,8 @@ export function renderSubagentResult(
 
 	if (d.mode === "single" && d.results.length === 1) {
 		const r = d.results[0];
-		const detachableShortcut = d.asyncId || d.background ? undefined : foregroundDetachShortcut;
 		if (!r) return compact(renderMultiCompact(d, theme, layout, frame));
-		if (!expanded) return compact(renderSingleCompact(d, r, theme, layout, frame, detachableShortcut));
+		if (!expanded) return compact(renderSingleCompact(d, r, theme, layout, frame));
 		const isRunning = isResultRunning(r);
 		const contextBadge = contextModeBadge(theme, r.context ?? d.context);
 		const output = r.truncation?.text || getSingleResultOutput(r);
@@ -4206,7 +4195,7 @@ export function renderSubagentResult(
 			if (liveStatusLine) {
 				c.addChild(new Text(fit(theme.fg("accent", liveStatusLine)), 0, 0));
 			}
-			c.addChild(new Text(fit(theme.fg("accent", foregroundSingleHintText(detachableShortcut))), 0, 0));
+			c.addChild(new Text(fit(theme.fg("accent", liveDetailHintText())), 0, 0));
 			if (r.artifactPaths) {
 				c.addChild(new Text(fit(theme.fg("dim", `Artifacts: ${shortenPath(r.artifactPaths.outputPath)}`)), 0, 0));
 			}

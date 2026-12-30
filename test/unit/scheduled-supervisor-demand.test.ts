@@ -46,7 +46,7 @@ function fixture() {
 	});
 	const config = { maxSubagentDepth: 2, control: {}, intercomBridge: {} } as never;
 	const executor = createSubagentExecutor({
-		pi: pi as never, state, config, asyncByDefault: false, tempArtifactsDir: root,
+		pi: pi as never, state, config, tempArtifactsDir: root,
 		getSubagentSessionRoot: () => root, expandTilde: value => value, discoverAgents: () => ({ agents: [] }),
 		activateSupervisorTransport() { activations++; channel.activateTransport(); },
 		refreshResultDelivery() { terminal(); },

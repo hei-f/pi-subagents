@@ -1,3 +1,4 @@
+import { consumeWorkflowChildPermit, type WorkflowChildPermitContext } from "../../shared/workflow-child-permit.ts";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
@@ -345,6 +346,7 @@ interface AsyncSingleParams extends SubagentWorktreeSetupSettings {
 	/** PI_SUBAGENT_TOOL_TIMEOUT_MS override (lowest precedence). */
 	toolTimeoutMsEnv?: string | undefined;
 	allowZeroToolBudget?: boolean;
+	workflowChildPermitLaunch?: WorkflowChildPermitContext;
 	capabilityCeiling?: ResolvedSubagentCapabilityCeiling;
 	thinkingCeiling?: ThinkingLevel;
 	runFanoutBudget?: RunFanoutBudgetDescriptor;
@@ -433,7 +435,7 @@ export function formatAsyncStartedMessage(headline: string, interactive: boolean
 			`One-shot check: ${toolCall("subagent_status", { id: "..." })}.`,
 		]
 		: [
-			`Detached non-interactive run: Pi auto-drains current-session subagent work at agent_end. Do not run sleep timers or polling loops. Use ${toolCall("subagent_wait")} only when this turn needs the result, and ${toolCall("subagent_status", { id: "..." })} for a one-shot check.`,
+			`Detached non-interactive run: Pi auto-drains current-session subagent work at agent_end. Do not run sleep timers or polling loops. Use ${toolCall("subagent_status", { id: "..." })} for a one-shot check.`,
 		];
 	return [headline, "", ...guidance].join("\n");
 }
@@ -2193,7 +2195,7 @@ export function executeAsyncSingle(
 		}
 	}
 	const toolBudgetInput = params.toolBudget ?? agentConfig.toolBudget ?? params.configToolBudget;
-	const resolvedToolBudget = validateToolBudgetConfig(toolBudgetInput, params.toolBudget ? "toolBudget" : agentConfig.toolBudget ? "agent.toolBudget" : "config.toolBudget");
+	const resolvedToolBudget = validateToolBudgetConfig(toolBudgetInput, params.toolBudget ? "toolBudget" : agentConfig.toolBudget ? "agent.toolBudget" : "config.toolBudget", params.allowZeroToolBudget ? { minimumHard: 0 } : undefined);
 	if (resolvedToolBudget.error) return formatAsyncStartError("single", resolvedToolBudget.error);
 	const deadlineAt = params.absoluteDeadlineAt ?? (params.timeoutMs !== undefined ? Date.now() + params.timeoutMs : undefined);
 	const timeoutMs = params.absoluteDeadlineAt !== undefined && deadlineAt !== undefined
@@ -2274,6 +2276,13 @@ export function executeAsyncSingle(
 		...(params.structuredOutputSchema ? { structuredOutputSchema: params.structuredOutputSchema } : {}),
 		...(extensionBindings ? { extensionBindings } : {}),
 	});
+	// Consume the host's opaque permit here. It must never enter a runner config or recovery record.
+	if (params.workflowChildPermitLaunch) {
+		if (externalRunner || machine || launcher) return formatAsyncStartError("single", "Workflow child permit supports native Pi children only.");
+		const { permit, workflowRunId, childKey } = params.workflowChildPermitLaunch;
+		const error = consumeWorkflowChildPermit(permit, { workflowRunId, childKey, agent, launchContractDigest, context: params.context ?? "fresh", runner: "pi" });
+		if (error) return formatAsyncStartError("single", error);
+	}
 	const resolvedAcceptance = resolveEffectiveAcceptance({
 		explicit: params.acceptance,
 		agentName: agent,
@@ -2434,7 +2443,7 @@ export function executeAsyncSingle(
 						...(lane ? { lane } : {}),
 					},
 				],
-				resultPath: params.parentWorkflowRunId !== undefined && (params.revivalLease !== undefined || params.workflowAwaitAsync === true)
+				resultPath: params.workflowAwaitAsync === true || (params.parentWorkflowRunId !== undefined && params.revivalLease !== undefined)
 					? workflowAwaitedAsyncResultPath(asyncDir)
 					: inheritedNestedRoute ? nestedResultsPath(inheritedNestedRoute.rootRunId, id) : resultFilePath(DIRS.results, id),
 				cwd: runnerCwd,

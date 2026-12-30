@@ -4,6 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { createSubagentExecutor } from "../../src/runs/foreground/subagent-executor.ts";
+import { readStatus } from "../../src/shared/utils.ts";
 import { resolveAsyncResumeTarget } from "../../src/runs/background/async-resume.ts";
 import { parallelHandoffPath } from "../../src/runs/shared/parallel-handoff.ts";
 import { DIRS, type AsyncStatus, type SubagentState } from "../../src/shared/types.ts";
@@ -31,10 +32,9 @@ function createState(sessionId: string | null): SubagentState {
 
 function createExecutor(state: SubagentState, cwd: string) {
 	return createSubagentExecutor({
-		pi: { events: { emit() {}, on() { return () => {}; } }, getSessionName() { return "parent"; } } as never,
+		pi: { sendMessage() {}, events: { emit() {}, on() { return () => {}; } }, getSessionName() { return "parent"; } } as never,
 		state,
 		config: { maxSubagentDepth: 2, control: {}, intercomBridge: {} } as never,
-		asyncByDefault: false,
 		tempArtifactsDir: cwd,
 		getSubagentSessionRoot: () => path.join(cwd, "sessions"),
 		expandTilde: (value) => value,
@@ -160,7 +160,6 @@ async function runMissingReceiptResume(input: {
 	const result = await executor.execute(
 		`resume-hint-request-${Date.now()}-${Math.random().toString(16).slice(2)}`,
 		{
-			async: false,
 			mission: false,
 			workflowScript: `return runs.run("follow-up", { resume: { workflowRunId: ${JSON.stringify(input.parentRunId)}, key: ${JSON.stringify(key)}, latest: true }, task: "Continue" });`,
 		},
@@ -168,7 +167,15 @@ async function runMissingReceiptResume(input: {
 		undefined,
 		createContext(input.root),
 	);
-	return result.content.map((part) => part.text ?? "").join("\n");
+	const dir = result.details.asyncDir;
+	assert.ok(dir, result.content[0]?.text);
+	const deadline = Date.now() + 15_000;
+	while (Date.now() < deadline) {
+		const status = readStatus(dir);
+		if (status?.endedAt) return status.error ?? "";
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	}
+	assert.fail("Workflow did not settle");
 }
 
 function cleanupRun(runId: string): void {

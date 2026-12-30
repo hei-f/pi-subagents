@@ -91,7 +91,7 @@ describe("pane-native Herdr placement public contracts", { skip: process.platfor
 
 	it("sends a remote fanout child every subagent tool name in its tool ceiling, so both ends need the typed tools", () => {
 		const built = buildRunnerChildLaunch({ agent: "worker", task: "inspect", machine, cwd: machine.cwd, tools: ["read", "subagent"], inheritProjectContext: true, inheritGlobalContext: true, inheritSkills: false }, { cwd: "/local/repo", id: "run-route", flatIndex: 0 }, { sessionEnabled: true, watchdogStatus() {} });
-		assert.deepEqual(built.session.remoteResources?.toolCeiling, ["read", "subagent", "subagent_agents", "subagent_status", "subagent_steer", "subagent_resume", "subagent_stop", "subagent_wait", "subagent_reply", "subagent_workflow"]);
+		assert.deepEqual(built.session.remoteResources?.toolCeiling, ["read", "subagent", "subagent_agents", "subagent_status", "subagent_steer", "subagent_resume", "subagent_stop", "subagent_reply", "subagent_workflow"]);
 	});
 
 	it("skips a non-mandatory required child extension for a placed child but still refuses a mandatory one", () => {

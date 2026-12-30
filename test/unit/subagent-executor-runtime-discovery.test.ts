@@ -46,7 +46,7 @@ test("executor doctor/status remain available when the selected SDK root is brok
 		};
 		const pi = { events: createEventBus(), getSessionName: () => undefined };
 		const executor = createSubagentExecutor({
-			pi, state, config: {}, asyncByDefault: false, tempArtifactsDir: cwd,
+			pi, state, config: {}, tempArtifactsDir: cwd,
 			getSubagentSessionRoot: () => cwd, expandTilde: (value) => value,
 			discoverAgents: () => ({ agents: [] }),
 		});

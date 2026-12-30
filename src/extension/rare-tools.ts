@@ -109,7 +109,7 @@ const REFINE: Family = {
 	description: "Improve an agent's prompt from its past runs (refine), show the proposal, or roll it back.",
 	actions: { refine: "refine", show: "refine.show", rollback: "refine.rollback" },
 	properties: fields(["agent", "cwd"], { cwd }),
-	scriptRefusal: () => "subagent_refine cannot run from a codemode script: it waits for a foreground reviewer child to finish.",
+	scriptRefusal: () => "subagent_refine cannot run from a codemode script: it waits for a background reviewer child to finish.",
 };
 
 const WATCHDOG: Family = {

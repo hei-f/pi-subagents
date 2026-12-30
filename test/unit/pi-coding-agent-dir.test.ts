@@ -80,10 +80,9 @@ describe("PI_CODING_AGENT_DIR runtime paths", () => {
 
 		process.env.PI_CODING_AGENT_DIR = agentDir;
 		const configPath = path.join(agentDir, "extensions", "subagent", "config.json");
-		writeFile(configPath, JSON.stringify({ asyncByDefault: true, defaultSubagentContext: "fresh", maxSubagentDepth: 3, artifactDir: "session", artifactConfig: { cleanupDays: 9007199254740991 } }));
+		writeFile(configPath, JSON.stringify({ defaultSubagentContext: "fresh", maxSubagentDepth: 3, artifactDir: "session", artifactConfig: { cleanupDays: 9007199254740991 } }));
 
 		const config = loadConfig();
-		assert.equal(config.asyncByDefault, true);
 		assert.equal(config.defaultSubagentContext, "fresh");
 		assert.equal(config.maxSubagentDepth, 3);
 		assert.equal(config.artifactDir, "session");
@@ -414,8 +413,8 @@ Package skill content.
 		};
 		writeFile(configPath, JSON.stringify({ modelResponseAliases }));
 		assert.deepEqual(loadConfig().modelResponseAliases, modelResponseAliases);
-		updateConfig((config) => ({ ...config, asyncByDefault: false }));
-		assert.deepEqual(loadConfig(), { modelResponseAliases, asyncByDefault: false });
+		updateConfig((config) => ({ ...config, autoResume: false }));
+		assert.deepEqual(loadConfig(), { modelResponseAliases, autoResume: false });
 		writeFile(configPath, JSON.stringify({ modelResponseAliases: {} }));
 		assert.deepEqual(loadConfig().modelResponseAliases, {});
 	});
@@ -442,7 +441,7 @@ Package skill content.
 
 	it("fails closed when loadConfig reads removed model exclusion config", () => {
 		const configPath = path.join(agentDir, "extensions", "subagent", "config.json");
-		writeFile(configPath, JSON.stringify({ modelExclusions: { defaultTtlMs: 300_000 }, asyncByDefault: false }));
+		writeFile(configPath, JSON.stringify({ modelExclusions: { defaultTtlMs: 300_000 }, autoResume: false }));
 		assert.throws(() => loadConfig(), /config\.modelExclusions was removed/);
 	});
 
@@ -485,15 +484,6 @@ Package skill content.
 
 		writeFile(configPath, JSON.stringify({ fleetKeybindings: { pageUp: [""] } }));
 		assert.throws(() => updateConfig((config) => config), /config\.fleetKeybindings\.pageUp entries must be non-empty strings/);
-	});
-
-	it("loads and validates the foreground detach shortcut", () => {
-		const configPath = path.join(agentDir, "extensions", "subagent", "config.json");
-		writeFile(configPath, JSON.stringify({ foregroundDetachShortcut: "ctrl+b" }));
-		assert.equal(loadConfig().foregroundDetachShortcut, "ctrl+b");
-
-		writeFile(configPath, JSON.stringify({ foregroundDetachShortcut: "banana" }));
-		assert.throws(() => updateConfig((config) => config), /config\.foregroundDetachShortcut must be a valid keybinding string/);
 	});
 
 	it("loads and validates main-window renderer density config", () => {

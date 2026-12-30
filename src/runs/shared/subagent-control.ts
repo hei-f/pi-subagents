@@ -34,6 +34,10 @@ function parsePositiveInt(value: unknown): number | undefined {
 	return value;
 }
 
+function parseReminderMs(value: unknown): number | undefined {
+	return value === 0 ? 0 : parsePositiveInt(value);
+}
+
 function parseControlList<T extends string>(value: unknown, allowed: readonly T[]): T[] | undefined {
 	if (!Array.isArray(value)) return undefined;
 	if (value.length === 0) return [];
@@ -47,8 +51,8 @@ export function resolveControlConfig(
 	override?: ControlConfig,
 ): ResolvedControlConfig {
 	const enabled = override?.enabled ?? globalConfig?.enabled ?? DEFAULT_CONTROL_CONFIG.enabled;
-	const overrideNeedsAttentionAfterMs = parsePositiveInt(override?.needsAttentionAfterMs);
-	const globalNeedsAttentionAfterMs = parsePositiveInt(globalConfig?.needsAttentionAfterMs);
+	const overrideNeedsAttentionAfterMs = parseReminderMs(override?.needsAttentionAfterMs);
+	const globalNeedsAttentionAfterMs = parseReminderMs(globalConfig?.needsAttentionAfterMs);
 	const globalNeedsAttentionAfterMsIsExplicit = (globalConfig as Partial<ResolvedControlConfig> | undefined)?.needsAttentionAfterMsIsExplicit ?? globalNeedsAttentionAfterMs !== undefined;
 	const needsAttentionAfterMs = overrideNeedsAttentionAfterMs
 		?? globalNeedsAttentionAfterMs
@@ -76,6 +80,8 @@ export function resolveControlConfig(
 		needsAttentionAfterMs,
 		needsAttentionAfterMsIsExplicit,
 		activeNoticeAfterMs,
+		openToolAfterMs: parseReminderMs(override?.openToolAfterMs) ?? parseReminderMs(globalConfig?.openToolAfterMs),
+		checkInAfterMs: parseReminderMs(override?.checkInAfterMs) ?? parseReminderMs(globalConfig?.checkInAfterMs) ?? CHECK_IN_INTERVAL_MS,
 		activeNoticeAfterTurns,
 		activeNoticeAfterTokens,
 		failedToolAttemptsBeforeAttention,
@@ -108,7 +114,7 @@ export function deriveActivityState(input: {
 	thinking?: string | false;
 	now?: number;
 }): ActivityState | undefined {
-	if (!input.config.enabled || input.currentTool || (input.turnCount ?? 0) === 0) return undefined;
+	if (!input.config.enabled || input.config.needsAttentionAfterMs === 0 || input.currentTool || (input.turnCount ?? 0) === 0) return undefined;
 	const now = input.now ?? Date.now();
 	const lastActivity = input.lastActivityAt ?? input.startedAt;
 	const ageMs = Math.max(0, now - lastActivity);
@@ -124,7 +130,8 @@ export function shouldEmitOpenToolAttention(input: {
 	if (!input.config.enabled || !input.currentTool || input.currentToolStartedAt === undefined) return false;
 	if (isToolTimeoutExempt(input.currentTool)) return false;
 	const now = input.now ?? Date.now();
-	return Math.max(0, now - input.currentToolStartedAt) >= input.config.activeNoticeAfterMs;
+	const threshold = input.config.openToolAfterMs ?? input.config.activeNoticeAfterMs;
+	return threshold > 0 && now - input.currentToolStartedAt >= threshold;
 }
 
 export function buildControlEvent(input: {
@@ -232,10 +239,14 @@ export function formatControlNudge(event: ControlEvent): string {
 	return "What are you blocked on? Reply with the smallest next step or ask for a decision.";
 }
 
+export function formatCheckInDuration(elapsedMs: number): string {
+	return elapsedMs < 60_000 ? `${Math.round(elapsedMs / 1000)}s` : `${Math.round(elapsedMs / 60_000)} min`;
+}
+
 export function formatControlNoticeMessage(event: ControlEvent, childIntercomTarget?: string): string {
 	if (event.reason === "check_in") {
 		const id = event.runId.slice(0, 8);
-		return `${event.agent} ${id} has been running ${Math.round((event.elapsedMs ?? 0) / 60_000)} min. Check it: ${toolCall("subagent_status", { id })}; steer or stop it if it's stuck.`;
+		return `${event.agent} ${id} has been running ${formatCheckInDuration(event.elapsedMs ?? 0)}. Check it: ${toolCall("subagent_status", { id })}; steer or stop it if it's stuck.`;
 	}
 	const runTarget = event.runId;
 	const nudgeMessage = formatControlNudge(event);

@@ -18,7 +18,6 @@ function launch(params: Record<string, unknown>): Promise<{ isError?: boolean; c
 		pi: { events: { emit() {}, on() { return () => {}; } }, getSessionName() { return "parent"; } } as never,
 		state: createChildSafeState(),
 		config: { maxSubagentDepth: 2, control: {}, intercomBridge: {} } as never,
-		asyncByDefault: false,
 		tempArtifactsDir: tempHome,
 		getSubagentSessionRoot: () => tempHome,
 		expandTilde: (value) => value,

@@ -333,6 +333,8 @@ export interface ControlConfig {
 	enabled?: boolean;
 	needsAttentionAfterMs?: number;
 	activeNoticeAfterMs?: number;
+	openToolAfterMs?: number;
+	checkInAfterMs?: number;
 	activeNoticeAfterTurns?: number;
 	activeNoticeAfterTokens?: number;
 	failedToolAttemptsBeforeAttention?: number;
@@ -345,6 +347,7 @@ export interface ResolvedControlConfig {
 	needsAttentionAfterMs: number;
 	needsAttentionAfterMsIsExplicit?: boolean;
 	activeNoticeAfterMs: number;
+	openToolAfterMs?: number;
 	activeNoticeAfterTurns?: number;
 	activeNoticeAfterTokens?: number;
 	failedToolAttemptsBeforeAttention: number;
@@ -2374,21 +2377,6 @@ export interface ForegroundRunControl {
 	stopForRuntimeReplacement?: () => void;
 }
 
-export interface WaitSubscriptionRecord {
-	version: 1;
-	token: string;
-	sessionId: string;
-	/** Completion owner of the process that armed the record. A record without it stays scoped to the session. */
-	completionOwnerId?: string;
-	/** The Pi process behind `completionOwnerId`. Once it is dead, the next process on the session takes the wake. */
-	completionOwnerProcess?: RecordedPid;
-	targetKind: "async" | "foreground";
-	runId: string;
-	requestedId: string;
-	createdAt: number;
-	expiresAt: number;
-}
-
 export interface ActiveAsyncCapacitySnapshot {
 	used: number;
 	/** Zero means the opt-in cap is disabled. */
@@ -2457,8 +2445,6 @@ export interface SubagentState {
 		schedule(file: string, delayMs?: number): boolean;
 		clear(): void;
 	};
-	/** Current-session durable non-blocking wait registrations. */
-	waitSubscriptions?: Map<string, WaitSubscriptionRecord>;
 	/** Live in-process workflow controllers. Durable status remains on disk after settlement. */
 	workflowControllers?: Map<string, AbortController>;
 	/** Live in-process workflow child stoppers keyed by parent workflow run id. */
@@ -2785,15 +2771,12 @@ export interface ActiveAsyncCapacityConfig {
 }
 
 export interface ExtensionConfig {
-	asyncByDefault?: boolean;
 	/** Relaunch this session's interrupted async workflows when the session is reopened or reloaded (default true). */
 	autoResume?: boolean;
 	/** Set the context for launches that omit an explicit context. */
 	defaultSubagentContext?: "fresh" | "fork";
 	/** Configure how every resolved fork session is prepared before child spawn. */
 	forkContext?: ForkContextConfig;
-	/** Optional shortcut that detaches the active foreground single-subagent run. */
-	foregroundDetachShortcut?: string;
 	/** Show the Claude Code-style navigable fleet. Defaults to true. */
 	fleetView?: boolean;
 	/** Place the persistent FleetView above or below the editor. Defaults to belowEditor. */
@@ -2828,7 +2811,6 @@ export interface ExtensionConfig {
 	mainWindowRenderer?: MainWindowRendererConfig;
 	/** Experimental observer: mirror each native subagent's progress into a new Orca tab. */
 	orcaProgressTabs?: OrcaProgressTabsConfig;
-	forceTopLevelAsync?: boolean;
 	defaultSessionDir?: string;
 	singleRunOutputBaseDir?: string;
 	maxSubagentDepth?: number;
@@ -3005,7 +2987,7 @@ export const POLL_INTERVAL_MS = 250;
 export const WIDGET_ANIMATION_INTERVAL_MS = 1000;
 export const MAX_WIDGET_JOBS = 4;
 export const DEFAULT_SUBAGENT_MAX_DEPTH = 2;
-export const SUBAGENT_ACTIONS = ["list", "get", "models", "children.list", "guide", "validate", "create", "update", "delete", "eject", "disable", "enable", "reset", "mission.create", "mission.list", "mission.show", "mission.update", "mission.resolve-decision", "mission.attach-run", "mission.close", "worktree.discard", "worktree.cleanup", "lane.status", "lane.recordMerge", "lane.recordSupersession", "refine", "refine.show", "refine.rollback", "inspector.open", "inspector.command", "inspector.status", "inspector.close", "project.open", "project.status", "project.close", "status", "debug.run", "grant-spawn-budget", "interrupt", "resume", "steer", "stop", "wait", "reply", "command.status", "command.yield", "command.cancel", "dismiss", "doctor", "watchdog.status", "watchdog.check", "watchdog.configure", "watchdog.recommend-model", "schedule.create", "schedule.list", "schedule.show", "schedule.history", "schedule.pause", "schedule.resume", "schedule.run", "schedule.run-due", "schedule.delete"] as const;
+export const SUBAGENT_ACTIONS = ["list", "get", "models", "children.list", "guide", "validate", "create", "update", "delete", "eject", "disable", "enable", "reset", "mission.create", "mission.list", "mission.show", "mission.update", "mission.resolve-decision", "mission.attach-run", "mission.close", "worktree.discard", "worktree.cleanup", "lane.status", "lane.recordMerge", "lane.recordSupersession", "refine", "refine.show", "refine.rollback", "inspector.open", "inspector.command", "inspector.status", "inspector.close", "project.open", "project.status", "project.close", "status", "debug.run", "grant-spawn-budget", "interrupt", "resume", "steer", "stop", "reply", "command.status", "command.yield", "command.cancel", "dismiss", "doctor", "watchdog.status", "watchdog.check", "watchdog.configure", "watchdog.recommend-model", "schedule.create", "schedule.list", "schedule.show", "schedule.history", "schedule.pause", "schedule.resume", "schedule.run", "schedule.run-due", "schedule.delete"] as const;
 
 export const DEFAULT_FORK_PREAMBLE =
 	"You are a delegated subagent running from a fork of the parent session. " +

@@ -10,7 +10,6 @@ function makeAdmissionExecutor(config: Record<string, unknown> = {}) {
 		pi: { events: createEventBus(), getSessionName: () => undefined, sendMessage() {} },
 		state: { baseCwd: tempDir, currentSessionId: null, asyncJobs: new Map(), foregroundControls: new Map(), lastForegroundControlId: null },
 		config,
-		asyncByDefault: false,
 		tempArtifactsDir: tempDir,
 		getSubagentSessionRoot: () => tempDir,
 		expandTilde: (p: string) => p,

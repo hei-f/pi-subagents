@@ -6,7 +6,6 @@ runner:
   adapter: claude-code
   command: claude
   promptDelivery: stdin
-async: true
 systemPromptMode: replace
 inheritProjectContext: true
 inheritSkills: false

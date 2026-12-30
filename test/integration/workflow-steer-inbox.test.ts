@@ -39,7 +39,6 @@ describe("async workflow steer inbox", { skip: !available ? "pi packages not ava
 		const executor = makeAsyncExecutor([makeAgent("worker")]);
 		const launch = await executor.execute("index-steering", {
 			workflowScript: `await runs.run("A", { agent: "worker", task: "Wait" }); ${outcome === "failed" ? 'throw new Error("script failed")' : 'return "done"'}`,
-			async: true,
 		}, new AbortController().signal, undefined, ctx);
 		assert.equal(launch.isError, undefined);
 		const runId = launch.details!.asyncId as string;
@@ -103,7 +102,7 @@ describe("async workflow steer inbox", { skip: !available ? "pi packages not ava
 		const ctx = makeMinimalCtx(tempDir);
 		ctx.sessionManager.getSessionId = () => "session-batch-accounting";
 		const executor = makeAsyncExecutor([makeAgent("worker")]);
-		const launch = await executor.execute("batch-accounting", { workflowScript: `return await runs.run("A", { agent: "worker", task: "Wait" });`, async: true }, new AbortController().signal, undefined, ctx);
+		const launch = await executor.execute("batch-accounting", { workflowScript: `return await runs.run("A", { agent: "worker", task: "Wait" });` }, new AbortController().signal, undefined, ctx);
 		assert.equal(launch.isError, undefined);
 		const runId = launch.details!.asyncId as string;
 		const asyncDir = path.join(ASYNC_DIR, runId);
@@ -168,7 +167,7 @@ describe("async workflow steer inbox", { skip: !available ? "pi packages not ava
 		const ctx = makeMinimalCtx(tempDir);
 		ctx.sessionManager.getSessionId = () => "session-pending-steer";
 		const executor = makeAsyncExecutor([makeAgent("worker")]);
-		const launch = await executor.execute("pending-steer", { workflowScript: `return await runs.run("A", { agent: "worker", task: "Wait" });`, async: true }, new AbortController().signal, undefined, ctx);
+		const launch = await executor.execute("pending-steer", { workflowScript: `return await runs.run("A", { agent: "worker", task: "Wait" });` }, new AbortController().signal, undefined, ctx);
 		assert.equal(launch.isError, undefined);
 		const runId = launch.details!.asyncId as string;
 		const asyncDir = path.join(ASYNC_DIR, runId);
@@ -222,7 +221,7 @@ describe("async workflow steer inbox", { skip: !available ? "pi packages not ava
 
 		const launch = await executor.execute(
 			`workflow-steer-inbox-${Date.now().toString(36)}`,
-			{ workflowScript: `return await runs.run("waits", { agent: "worker", task: "Wait for guidance" });`, async: true },
+			{ workflowScript: `return await runs.run("waits", { agent: "worker", task: "Wait for guidance" });` },
 			new AbortController().signal,
 			undefined,
 			ctx,
@@ -283,7 +282,6 @@ describe("async workflow steer inbox", { skip: !available ? "pi packages not ava
 			workflowScript: parallel
 				? `return await Promise.all([runs.run("A", { agent: "worker", task: "A" }), runs.run("B", { agent: "worker", task: "B" })]);`
 				: `await runs.run("A", { agent: "worker", task: "A" }); return await runs.run("B", { agent: "worker", task: "B" });`,
-			async: true,
 		}, new AbortController().signal, undefined, ctx);
 		assert.equal(launch.isError, undefined, launch.content[0]?.text);
 		const runId = launch.details?.asyncId as string;
@@ -348,7 +346,7 @@ describe("async workflow steer inbox", { skip: !available ? "pi packages not ava
 
 		const launch = await executor.execute(
 			`workflow-steer-closed-${Date.now().toString(36)}`,
-			{ workflowScript: "return 'done'", async: true },
+			{ workflowScript: "return 'done'" },
 			new AbortController().signal,
 			undefined,
 			ctx,

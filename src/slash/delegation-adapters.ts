@@ -143,8 +143,6 @@ export interface DelegatedSubagentExecutionParams {
 	delegatedThinkingOverride?: SubagentDelegationThinking;
 	/** Internal-only capability accepted and stripped by executeDelegated. */
 	delegatedAllowZeroToolBudget?: true;
-	async: false;
-	foregroundOnly: true;
 	clarify: false;
 }
 
@@ -326,8 +324,6 @@ export function toSubagentDelegationExecutionParams(request: SubagentDelegationR
 		...(request.intercomBridge !== undefined ? { intercomBridge: request.intercomBridge } : {}),
 		delegatedThinkingOverride: request.thinking,
 		delegatedAllowZeroToolBudget: true,
-		async: false,
-		foregroundOnly: true,
 		clarify: false,
 	};
 }

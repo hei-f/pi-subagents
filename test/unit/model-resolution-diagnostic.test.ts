@@ -40,7 +40,7 @@ describe("child model resolution diagnostic", () => {
 			capabilityCeiling: { denyExtensions: true, sources: ["policy-fixture"] },
 		});
 		assert.match(text, /Capability ceiling from policy-fixture denies extensions/);
-		assert.match(text, /`async: true` does not help either/);
+		assert.match(text, /that extension cannot load/);
 		assert.match(text, /Relax the capability ceiling to allow extensions/);
 		assert.match(text, /served by a provider extension or is an extension-registered virtual model, that extension cannot load/);
 		assert.doesNotMatch(text, /registerRequiredChildExtensions/);

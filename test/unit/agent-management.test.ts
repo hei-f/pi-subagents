@@ -291,7 +291,6 @@ runner:
   provider: test-surf-oracle
   options:
     model: pro
-async: true
 ---
 Advise only.
 `);
@@ -656,7 +655,6 @@ Advise only.
 					name: "background-reviewer",
 					description: "Review in the background",
 					scope: "project",
-					async: false,
 					timeoutMs: 120_000,
 					acceptance: { level: "none", reason: "lightweight reviewer" },
 					outputMode: "file-only",
@@ -668,25 +666,22 @@ Advise only.
 		assert.equal(result.isError, false);
 		const filePath = path.join(tempDir, ".pi", "agents", "background-reviewer.md");
 		let content = fs.readFileSync(filePath, "utf-8");
-		assert.match(content, /^async: false$/m);
 		assert.match(content, /^timeoutMs: 120000$/m);
 		assert.match(content, /^acceptance: \{"level":"none","reason":"lightweight reviewer"\}$/m);
 		assert.match(content, /^outputMode: file-only$/m);
 
 		const got = handleManagementAction("get", { agent: "background-reviewer" }, ctx);
 		assert.equal(got.isError, false);
-		assert.match(readText(got), /Async: false/);
 		assert.match(readText(got), /Timeout: 120000ms/);
 		assert.match(readText(got), /Acceptance: \{"level":"none","reason":"lightweight reviewer"\}/);
 		assert.match(readText(got), /Output mode: file-only/);
 
 		const updated = handleUpdate(
-			{ agent: "background-reviewer", config: { async: true, timeoutMs: false, acceptance: "", outputMode: "inline" } },
+			{ agent: "background-reviewer", config: { timeoutMs: false, acceptance: "", outputMode: "inline" } },
 			ctx,
 		);
 		assert.equal(updated.isError, false);
 		content = fs.readFileSync(filePath, "utf-8");
-		assert.match(content, /^async: true$/m);
 		assert.doesNotMatch(content, /^timeoutMs:/m);
 		assert.doesNotMatch(content, /^acceptance:/m);
 		assert.match(content, /^outputMode: inline$/m);

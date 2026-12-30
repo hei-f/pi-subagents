@@ -8,7 +8,7 @@ import { createToolSearchExtension, DefaultResourceLoader, ModelRuntime, Session
 import { Value } from "typebox/value";
 import { Type } from "typebox";
 import registerSubagentExtension from "../../src/extension/index.ts";
-import { coreFronts, forkedReviewer, launchFacts, WAIT_FRONT, type CoreToolOptions } from "../../src/extension/core-tools.ts";
+import { coreFronts, forkedReviewer, launchFacts, type CoreToolOptions } from "../../src/extension/core-tools.ts";
 import { flattenSubagentToolOptions } from "../../src/extension/subagent-options.ts";
 import { registerFronts } from "../../src/extension/typed-tools.ts";
 import { resolveDisabledFeatureSurface } from "../../src/shared/disabled-features.ts";
@@ -50,14 +50,12 @@ describe("each core tool", () => {
 			["subagent_stop", { ids: ["r1"], interrupt: true }, [{ action: "interrupt", id: "r1" }]],
 			["subagent_stop", { ids: ["r1"], drain: true }, [{ action: "stop", id: "r1", drain: true }]],
 			["subagent_stop", { ids: ["r1", "r2"] }, [{ action: "stop", id: "r1" }, { action: "stop", id: "r2" }]],
-			["subagent_wait", { all: true, stopOnAttention: false }, [{ action: "wait", all: true, stopOnAttention: false }]],
-			["subagent_wait", { id: "r1", nonBlocking: true, timeoutMs: 60000 }, [{ action: "wait", id: "r1", nonBlocking: true, timeoutMs: 60000 }]],
 			["subagent_reply", { replyTo: "q1", message: "yes", to: "r1" }, [{ action: "reply", replyTo: "q1", message: "yes", to: "r1" }]],
 			["subagent_workflow", {}, [{ workflow: true }]],
 			["subagent_workflow", { file: "scan.js", args: { n: 1 }, cwd: "/repo" }, [{ workflow: "./scan.js", args: { n: 1 }, cwd: "/repo" }]],
 			["subagent_workflow", { file: "ci/scan.js" }, [{ workflow: "ci/scan.js" }]],
 			["subagent_workflow", { name: "review", options: { reuseFrom: "wf0", toolBudget: { hard: 5 } } }, [{ workflow: "review", reuseFrom: "wf0", toolBudget: { hard: 5 } }]],
-			["subagent_workflow", { script: "return 1;", async: true }, [{ async: true, workflowScript: "return 1;" }]],
+			["subagent_workflow", { script: "return 1;" }, [{ workflowScript: "return 1;" }]],
 			["subagent_workflow", { file: "scan.js", validate: true }, [{ action: "validate", workflow: "./scan.js" }]],
 			["subagent_workflow", { name: "extension-flow", options: { timeoutMs: 600000, model: "p/m", output: "report.md", label: "Nightly", context: "fresh" } }, [{ workflow: "extension-flow", timeoutMs: 600000, model: "p/m", output: "report.md", label: "Nightly", context: "fresh" }]],
 			["subagent_workflow", { script: "return 1;", options: { output: "false" } }, [{ workflowScript: "return 1;", output: false }]],
@@ -74,7 +72,7 @@ describe("each core tool", () => {
 		const refusals: Array<[string, Record<string, unknown>, RegExp]> = [
 			["subagent", { agent: "a", task: "t", tasks: [{ agent: "a", task: "t" }] }, /^Error: subagent: omit top-level agent and task when passing tasks\. Set agent and task inside each tasks entry\.$/],
 			["subagent", { agent: "a", task: "t", options: { view: "fleet" } }, /^Error: subagent: unknown options key 'view'\. Valid options: acceptance, /],
-			["subagent_resume", { id: "r1", options: { view: "fleet" } }, /^Error: subagent_resume: unknown options key 'view'\. Valid options: acceptance, agentContract, agentScope, artifacts, async, baseRef, context, control, fast, lane, machine, maxOutput, model, output, outputMode, outputSchema, share, skill, timeoutMs, toolBudget, usageBudget, worktree\.$/],
+			["subagent_resume", { id: "r1", options: { view: "fleet" } }, /^Error: subagent_resume: unknown options key 'view'\. Valid options: acceptance, agentContract, agentScope, artifacts, baseRef, context, control, fast, lane, machine, maxOutput, model, output, outputMode, outputSchema, share, skill, timeoutMs, toolBudget, usageBudget, worktree\.$/],
 			["subagent_workflow", { script: "return 1;", file: "a.js" }, /^Error: subagent_workflow: pass one of script, file or name\.$/],
 			["subagent_status", { view: "debug" }, /^Error: subagent_status: view "debug" needs id\.$/],
 			["subagent_stop", { ids: ["r1", "r2"], childId: "c" }, /^Error: subagent_stop: drain and childId take a single id\.$/],
@@ -123,13 +121,8 @@ describe("each core tool", () => {
 });
 
 describe("launch reply facts", () => {
-	it("name how to continue a finished or paused foreground run", () => {
-		assert.deepEqual(launchFacts(reply({ runId: "1234567890ab", results: [{ agent: "scout" } as never] }), {}), ['Run 12345678 is done. To continue it: subagent_resume({id:"12345678", message})']);
-		assert.deepEqual(launchFacts(reply({ runId: "1234567890ab", results: [{ agent: "scout", interrupted: true } as never] }), {}), ['Run 12345678 is paused. To continue it: subagent_resume({id:"12345678", message})']);
-	});
-
 	it("tell a fanout child that its background launch does not wake it", () => {
-		assert.deepEqual(launchFacts(reply({ asyncId: "abcdef12-run" }), { child: true }), ["Its result does not wake you: collect it with subagent_wait before you finish."]);
+		assert.deepEqual(launchFacts(reply({ asyncId: "abcdef12-run" }), { child: true }), ["Its result does not wake you. Check subagent_status for the result before you finish."]);
 		assert.deepEqual(launchFacts(reply({ asyncId: "abcdef12-run" }), {}), [], "a parent's background launch needs no fact: its result wakes the parent");
 	});
 
@@ -194,18 +187,20 @@ describe("launch reply facts", () => {
 			if (details) replies.push({ content: [{ type: "text", text: "failed" }], isError: true, details: { mode: "single", results: [], ...details } as Details });
 			return tools.get(tool)!("c1", params, undefined, undefined, {}).then(() => assert.fail("the call succeeded"), (error: Error) => error.message);
 		};
-		assert.equal(await call("subagent_workflow", { script: "return 1;", async: false }, { mode: "workflow", workflow: { failureKind: "runtime" } as never }), "failed", "a foreground workflow whose runtime failed may have finished work a retry would repeat");
-		assert.equal(await call("subagent", { tasks: [{ agent: "probe", task: "t" }], async: false }, { mode: "workflow", workflow: { failureKind: "runtime" } as never }), "failed", "so may foreground tasks");
+		assert.equal(await call("subagent_workflow", { script: "return 1;" }, { mode: "workflow", workflow: { failureKind: "runtime" } as never }), "failed", "a foreground workflow whose runtime failed may have finished work a retry would repeat");
+		assert.equal(await call("subagent", { tasks: [{ agent: "probe", task: "t" }] }, { mode: "workflow", workflow: { failureKind: "runtime" } as never }), "failed", "so may foreground tasks");
 		assert.equal(await call("subagent", { agent: "probe", task: "t" }, {}), "failed", "an executor refusal");
-		assert.equal(await call("subagent_workflow", { script: "return 1;", async: false }, { mode: "workflow", workflow: { failureKind: "validation" } as never }), "failed", "a refused workflow");
+		assert.equal(await call("subagent_workflow", { script: "return 1;" }, { mode: "workflow", workflow: { failureKind: "validation" } as never }), "failed", "a refused workflow");
 	});
 });
 
 describe("core tool definitions", () => {
-	it("are the same for parent and children: children that cannot launch get the same subagent_wait", () => {
+	it("declare only the eight background orchestration tools", () => {
 		const parent = coreFronts();
-		assert.deepEqual(parent.map((front) => front.name), ["subagent", "subagent_agents", "subagent_status", "subagent_steer", "subagent_resume", "subagent_stop", "subagent_wait", "subagent_reply", "subagent_workflow"]);
-		assert.equal(parent.find((front) => front.name === "subagent_wait"), WAIT_FRONT);
+		for (const front of parent.filter(({ name }) => name === "subagent" || name === "subagent_workflow")) {
+			assert.ok(!("async" in front.parameters.properties));
+		}
+		assert.deepEqual(parent.map((front) => front.name), ["subagent", "subagent_agents", "subagent_status", "subagent_steer", "subagent_resume", "subagent_stop", "subagent_reply", "subagent_workflow"]);
 		assert.equal(JSON.stringify(coreFronts({ rareTools: true }).map(({ name, description, parameters }) => ({ name, description, parameters }))), JSON.stringify(parent.map(({ name, description, parameters }) => ({ name, description, parameters }))));
 	});
 });
@@ -257,6 +252,16 @@ const results = (session: Session) => (session.messages as Array<{ role: string;
 const notices = (session: Session) => (session.messages as Array<{ role: string; customType?: string; content?: unknown }>)
 	.filter((message) => message.role === "custom" && message.customType === "subagent-notify").map((message) => String(message.content));
 
+async function terminalStatus(id: string) {
+	const deadline = Date.now() + 30_000;
+	while (Date.now() < deadline) {
+		const status = JSON.parse(fs.readFileSync(path.join(DIRS.async, id, "status.json"), "utf8"));
+		if (!["queued", "running"].includes(status.state)) return status;
+		await new Promise((resolve) => setTimeout(resolve, 50));
+	}
+	throw new Error(`Run ${id} did not finish`);
+}
+
 describe("the parent session's subagent tools", () => {
 	before(() => {
 		root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-subagents-core-tools-"));
@@ -291,7 +296,7 @@ describe("the parent session's subagent tools", () => {
 		await withSearch.prompt("go");
 		const [unknown, action, rare, packed, workflow] = results(withSearch);
 		assert.match(unknown!.text, /bogus/);
-		assert.equal(action!.text, 'subagent: action was replaced by tools of its own: subagent_agents, subagent_status, subagent_steer, subagent_resume, subagent_stop, subagent_wait (not from scripts), subagent_reply. Schedules, missions, worktrees, agent files and the rest have their own subagent_* tools; if one is not in your tool list, find it with tool_search by what you want to do ("schedule").');
+		assert.equal(action!.text, 'subagent: action was replaced by tools of its own: subagent_agents, subagent_status, subagent_steer, subagent_resume, subagent_stop, subagent_reply. Schedules, missions, worktrees, agent files and the rest have their own subagent_* tools; if one is not in your tool list, find it with tool_search by what you want to do ("schedule").');
 		for (const reply of [rare!, packed!]) assert.equal(reply.text, action!.text, "a rare action gets the same text as any other");
 		assert.equal(workflow!.text, "subagent: for several children at once pass tasks:[{agent, task}]; for a workflow script use subagent_workflow.");
 		assert.ok([unknown, action, rare, packed, workflow].every((reply) => reply!.isError));
@@ -316,10 +321,10 @@ describe("the parent session's subagent tools", () => {
 		assert.ok(first!.isError && repeated!.isError);
 		assert.equal(requests, 2, "no model request after the repeat");
 
-		steps.push(empty, ["subagent", { agent: "probe", task: "Inspect", async: false }], empty, "done");
+		steps.push(empty, ["subagent", { agent: "probe", task: "Inspect" }], empty, "done");
 		await session.prompt("go");
 		const later = results(session).slice(2);
-		assert.equal(requests, 6, "a new prompt and a valid call each start the count again");
+		assert.ok(requests >= 6, "a valid call resets the count and completion may trigger another turn");
 		assert.deepEqual(later.map((reply) => reply.isError), [true, false, true]);
 		assert.ok(later.every((reply) => !reply.text.includes("This turn stopped")), JSON.stringify(later));
 		assert.equal(mockPi.callCount(), 1);
@@ -368,7 +373,7 @@ describe("the parent session's subagent tools", () => {
 			assert.equal(mockPi.callCount(), 0, "nothing launched");
 
 			mockPi.onCall({ output: "done" });
-			steps.push(["subagent", { agent: null, task: null, tasks, async: false }], "done");
+			steps.push(["subagent", { agent: null, task: null, tasks }], "done");
 			await session.prompt("go");
 			assert.equal(results(session).at(-1)!.isError, false, "optional JSON null is still omitted");
 			assert.equal(callsSeen, 1);
@@ -378,12 +383,12 @@ describe("the parent session's subagent tools", () => {
 		}
 	});
 
-	it("launch several labeled children from tasks, and end a foreground reply with how to continue it, with no tips and no notes on the notice", { timeout: 60_000 }, async () => {
+	it("launch labeled children in the background and deliver a completion notice", { timeout: 60_000 }, async () => {
 		mockPi.reset();
 		mockPi.onCall({ output: "done" });
 		const steps: Step[] = [
-			["subagent", { tasks: [{ agent: "probe", task: "a", label: "Review A" }, { agent: "probe", task: "b", label: "Review B" }], async: false }],
-			["subagent", { agent: "probe", task: "Inspect", label: "Inspect alone", async: false }],
+			["subagent", { tasks: [{ agent: "probe", task: "a", label: "Review A" }, { agent: "probe", task: "b", label: "Review B" }] }],
+			["subagent", { agent: "probe", task: "Inspect", label: "Inspect alone" }],
 			["subagent", { agent: "reviewer", task: "Review" }],
 			"launched",
 		];
@@ -392,16 +397,17 @@ describe("the parent session's subagent tools", () => {
 		const [parallel, single, background] = results(session);
 		assert.equal(parallel!.isError, false, parallel!.text);
 		const [batchDetails, singleDetails] = session.messages.flatMap((message) => message.role === "toolResult" && message.toolName === "subagent" ? [message.details as Details] : []);
-		assert.deepEqual(batchDetails!.workflowChildren?.children.map((child) => child.sessionName).sort(), ["probe: Review A", "probe: Review B"]);
-		assert.equal(singleDetails!.results[0]?.sessionName, "probe: Inspect alone");
-		const id = /\nRun ([0-9a-f]{8}) is done\. To continue it: subagent_resume\(\{id:"\1", message\}\)$/.exec(single!.text)?.[1];
-		assert.ok(id, single!.text);
+		assert.ok(batchDetails!.asyncId && singleDetails!.asyncId, single!.text);
+		const batch = await terminalStatus(batchDetails!.asyncId);
+		assert.deepEqual(batch.workflowChildren.children.map((child: { sessionName: string }) => child.sessionName).sort(), ["probe: Review A", "probe: Review B"]);
+		const singleStatus = await terminalStatus(singleDetails!.asyncId);
+		assert.equal(singleStatus.steps[0].sessionName, "probe: Inspect alone");
 		assert.equal(background!.isError, false, background!.text);
 		for (const reply of results(session)) assert.doesNotMatch(reply.text, /Next:|Other agents here|action:"guide"|subagent guide|\{action:/);
 		const deadline = Date.now() + 30_000;
 		while (notices(session).length === 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
 		await session.waitForIdle();
-		assert.equal(mockPi.callCount(), 4, "two tasks, one foreground run, one background review");
+		assert.equal(mockPi.callCount(), 4, "two tasks, one background run, one background review");
 		const [notice] = notices(session);
 		assert.ok(notice, "the background run's completion notice arrived");
 		assert.doesNotMatch(notice!, /Results are evidence|Reviewer findings|A failed run blocks its lane/);
@@ -411,15 +417,16 @@ describe("the parent session's subagent tools", () => {
 		for (const ui of [true, false]) {
 			mockPi.reset();
 			mockPi.onCall({ output: "done" });
-			mockPi.onCall({ output: "slow", delay: 20_000 });
-			const steps: Step[] = [["subagent", { agent: "probe", task: "Inspect", async: false }], ["subagent", { agent: "probe", task: "Background" }], ["subagent", { agent: "timed", task: "Timed", async: false }], "launched"];
+			const steps: Step[] = [["subagent", { agent: "probe", task: "Inspect" }], ["subagent", { agent: "probe", task: "Background" }], ["subagent", { agent: "timed", task: "Timed" }], "launched"];
 			mockPi.onCall({ output: "done" });
 			const session = await startParent(steps, { ui });
 			await session.prompt("go");
 			const [ran, , timed] = results(session);
-			const id = /\nRun ([0-9a-f]{8}) is done\./.exec(ran!.text)?.[1];
-			const timedId = /\nRun ([0-9a-f]{8}) is done\./.exec(timed!.text)?.[1];
+			const id = /Async: probe \[([^\]]+)\]/.exec(ran!.text)?.[1];
+			const timedId = /Async: timed \[([^\]]+)\]/.exec(timed!.text)?.[1];
 			assert.ok(id && timedId, `${ran!.text}\n${timed!.text}`);
+			await Promise.all([terminalStatus(id), terminalStatus(timedId)]);
+			await session.waitForIdle();
 			steps.push(["subagent_resume", { id, message: "More" }], ["subagent_resume", { id: timedId, message: "More" }], "resumed");
 			await session.prompt("go");
 			const [, launched, , resumed, resumedTimed] = results(session);
@@ -433,7 +440,7 @@ describe("the parent session's subagent tools", () => {
 		const session = await startParent([
 			["subagent", { agent: "probe", task: "Inspect" }],
 			["subagent", { agent: "probe", task: "Inspect", cwd: path.join(root, "missing") }],
-			["subagent_workflow", { script: "return (", async: false }],
+			["subagent_workflow", { script: "return (" }],
 			"done",
 		]);
 		const execPath = process.execPath;
@@ -549,7 +556,7 @@ describe("the parent session's subagent tools", () => {
 		const registerFlow: ExtensionFactory = (pi) => pi.on("session_start", (_event, ctx) => {
 			registerWorkflowResource({ sessionId: ctx.sessionManager.getSessionId(), definition: { name: "extension-flow", version: 1, resolve: () => ({ script: "return 'flow ok';" }) } });
 		});
-		const session = await startParent([["subagent_workflow", { script: "return 'done';", options: { timeoutMs: 45_000 } }], ["subagent_workflow", { name: "extension-flow", async: false }], "ok"], { extensions: [registerFlow] });
+		const session = await startParent([["subagent_workflow", { script: "return 'done';", options: { timeoutMs: 45_000 } }], ["subagent_workflow", { name: "extension-flow" }], "ok"], { extensions: [registerFlow] });
 		await session.prompt("go");
 		const [timed, named] = results(session);
 		assert.equal(timed!.isError, false, timed!.text);
@@ -558,24 +565,25 @@ describe("the parent session's subagent tools", () => {
 		const status = JSON.parse(fs.readFileSync(path.join(asyncDir, "status.json"), "utf8")) as { timeoutMs?: number; deadlineAt?: number; startedAt: number };
 		assert.deepEqual([status.timeoutMs, status.deadlineAt! - status.startedAt], [45_000, 45_000]);
 		assert.equal(named!.isError, false, named!.text);
-		assert.match(named!.text, /flow ok/);
+		const namedId = session.messages.flatMap((message) => message.role === "toolResult" ? [(message.details as Details).asyncId] : [])[1];
+		assert.ok(namedId, named!.text);
+		assert.equal((await terminalStatus(namedId)).workflow.value, "flow ok");
 	});
 
 	it("stop or interrupt a list of ids in one call, one line per entry", { timeout: 90_000 }, async () => {
 		mockPi.reset();
 		mockPi.onCall({ output: "slow", delay: 20_000 });
-		const steps: Step[] = [["subagent", { agent: "probe", task: "Live" }], ["subagent", { agent: "probe", task: "Ended" }]];
-		let live = "";
-		let ended = "";
-		const session = await startParent(steps, {
-			onRequest: (messages) => {
-				if (live || steps.length > 0) return;
-				const texts = messages.filter((message) => message.role === "toolResult").map((message) => (message.content as Array<{ text?: string }>).map((part) => part.text ?? "").join("\n"));
-				[live, ended] = texts.flatMap((text) => /Async: probe \[([^\]]+)\]/.exec(text)?.[1] ?? []);
-				steps.push(["subagent_stop", { ids: [ended] }], ["subagent_wait", { id: ended }], ["subagent_stop", { ids: [live, ended, "x9-missing"] }], ["subagent_stop", { ids: [ended, "x9-missing"], interrupt: true }], "stopped");
-			},
-		});
+		const steps: Step[] = [["subagent", { agent: "probe", task: "Live" }], ["subagent", { agent: "probe", task: "Ended" }], "launched"];
+		const session = await startParent(steps, { ui: true });
 		await session.prompt("go");
+		const [live, ended] = results(session).flatMap(({ text }) => /Async: probe \[([^\]]+)\]/.exec(text)?.[1] ?? []);
+		assert.ok(live && ended);
+		steps.push(["subagent_stop", { ids: [ended] }], "stop requested");
+		await session.prompt("stop one");
+		await terminalStatus(ended);
+		await session.waitForIdle();
+		steps.push(["subagent_stop", { ids: [live, ended, "x9-missing"] }], ["subagent_stop", { ids: [ended, "x9-missing"], interrupt: true }], "stopped");
+		await session.prompt("stop the list");
 		const [stopped, interrupted] = results(session).slice(-2);
 		assert.equal(stopped!.text, `Stop requested for async run ${live}.\nNo running or queued async run was found for '${ended}'.\nNo stoppable async run found for 'x9-missing'.`);
 		assert.equal(interrupted!.text, `No running async run with an interrupt-capable pid was found for '${ended}'.\nNo interrupt-capable run found for 'x9-missing'.`);

@@ -33,7 +33,7 @@ export interface PreparedWorkflowResume {
 	sourceAsyncDir: string;
 	newRunId: string;
 	trigger: WorkflowResumeTrigger;
-	/** Public launch params for executePublic: the saved launch with async, reuseFrom and the source's ceiling. */
+	/** Public launch params for executePublic: the saved launch with reuseFrom and the source's ceiling. */
 	params: Record<string, unknown>;
 	expectedScriptDigest: string;
 	resumeOrigin: { sourceRunId: string; attempt: number };
@@ -117,7 +117,6 @@ export function prepareWorkflowResume(input: { asyncDirRoot: string; sourceRunId
 			trigger,
 			params: {
 				...record.params,
-				async: true,
 				reuseFrom: sourceRunId,
 				...(record.admissionCapabilityCeiling ? { capabilityCeiling: record.admissionCapabilityCeiling } : {}),
 			},

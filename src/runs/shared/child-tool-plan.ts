@@ -203,7 +203,7 @@ function hasPermissionRules(rules: PermissionRules | undefined): boolean {
  */
 export function formatRuntimeSnapshotMcpServersError(agentName: string | undefined, serverNames: readonly string[]): string {
 	const subject = agentName ? `Agent '${agentName}'` : "Subagent";
-	return `${subject} selects MCP tools from servers that exist only in pi-mcp-adapter's runtime snapshot (${serverNames.join(", ")}). MCP servers from the runtime snapshot cannot be provided to in-process children; MCP tools must come from an ambient adapter extension in a background child (\`async: true\`), so add the server to the adapter's configuration file instead.`;
+	return `${subject} selects MCP tools from servers that exist only in pi-mcp-adapter's runtime snapshot (${serverNames.join(", ")}). MCP servers from the runtime snapshot cannot be provided to in-process children; MCP tools must come from an ambient adapter extension in a background child, so add the server to the adapter's configuration file instead.`;
 }
 
 /** Path-like entries load extensions instead of naming tools, so Pi never reads them as modifiers. */
@@ -339,7 +339,7 @@ export function resolvePiLaunchToolPlan(
 			`Capability ceiling from ${capabilityCeiling?.sources.join(", ") || "unknown source"} excludes required tool 'read' for lazy skill loading.`,
 		);
 	}
-	// `subagent` stands for the nine tools, so a ceiling that allows any of them keeps it declared; the ceiling then filters the expanded names.
+	// `subagent` stands for the eight tools, so a ceiling that allows any of them keeps it declared; the ceiling then filters the expanded names.
 	const ceilingAllows = (tool: string) => !allowedToolSet || allowedToolSet.has(tool) || (tool === "subagent" && [...allowedToolSet].some(isSubagentToolName));
 	const ceilingFilteredBuiltinTools =
 		input.tools === undefined

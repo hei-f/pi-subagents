@@ -111,8 +111,10 @@ const MissionUpdateOverride = Type.Unsafe({ type: "object", additionalProperties
 
 const ControlOverrides = Type.Object({
 	enabled: Type.Optional(Type.Boolean({ description: "Enable/disable subagent control attention tracking for this run" })),
-	needsAttentionAfterMs: Type.Optional(Type.Integer({ minimum: 1, description: "No-observed-activity window before a run needs attention" })),
+	needsAttentionAfterMs: Type.Optional(Type.Integer({ minimum: 0, description: "Idle attention threshold in ms when no tool is running. 0 disables it." })),
 	activeNoticeAfterMs: Type.Optional(Type.Integer({ minimum: 1, description: "Active-long-running notice threshold by elapsed ms (default: 240000)" })),
+	openToolAfterMs: Type.Optional(Type.Integer({ minimum: 0, description: "Open-tool attention threshold in ms. Defaults to activeNoticeAfterMs. 0 disables it." })),
+	checkInAfterMs: Type.Optional(Type.Integer({ minimum: 0, description: "Check-in interval for runs without deadlines in ms (default: 1800000). 0 disables it." })),
 	activeNoticeAfterTurns: Type.Optional(Type.Integer({ minimum: 1, description: "Optional active-long-running notice threshold by assistant turns (disabled by default)" })),
 	activeNoticeAfterTokens: Type.Optional(Type.Integer({ minimum: 1, description: "Optional active-long-running notice threshold by total tokens (disabled by default)" })),
 	failedToolAttemptsBeforeAttention: Type.Optional(Type.Integer({ minimum: 1, description: "Consecutive mutating-tool failures before escalating to needs_attention (default: 3)" })),
@@ -158,9 +160,6 @@ const SubagentParamProperties = {
 	lines: Type.Optional(Type.Integer({ minimum: 1, maximum: 500, description: "Transcript tail lines; default 80." })),
 	topic: Type.Optional(Type.String()),
 	message: Type.Optional(Type.String({ description: "resume/steer guidance or project.open prompt." })),
-	all: Type.Optional(Type.Boolean()),
-	nonBlocking: Type.Optional(Type.Boolean()),
-	stopOnAttention: Type.Optional(Type.Boolean()),
 	replyTo: Type.Optional(Type.String()),
 	to: Type.Optional(Type.String()),
 	mode: Type.Optional(Type.String({ enum: ["steer", "follow_up", "auto", "plan", "apply"], description: "steer delivery; worktree.cleanup plan/apply (reviewed planId)." })),
@@ -203,7 +202,7 @@ const SubagentParamProperties = {
 	globalConcurrencyLimit: Type.Optional(Type.Integer({ minimum: 1 })),
 	maxSubagentSpawnsPerRun: Type.Optional(Type.Integer({ minimum: 1 })),
 	preflight: Type.Optional(WorkflowPreflightOverride),
-	chatProgress: Type.Optional(Type.String({ enum: ["auto", "off", "live-card"], description: "auto: live card only for watched foreground in same Git repository. live-card requires same-repo async:false; async: omit or auto/off." })),
+	chatProgress: Type.Optional(Type.String({ enum: ["auto", "off"], description: "Background workflows support auto or off." })),
 	isolation: Type.Optional(Type.String({ enum: ["none", "worktree"], description: "Shared cwd or managed git worktrees." })),
 	worktree: Type.Optional(Type.Boolean({ description: "Isolate each workflow child in a managed git worktree; child worktree:false overrides default." })),
 	baseRef: Type.Optional(Type.String()),
@@ -212,7 +211,6 @@ const SubagentParamProperties = {
 		enum: ["fresh", "fork", "profile"],
 		description: "fresh/fork overrides every child; profile requires agent's declared defaultContext, ignoring config. Omitted: defaultSubagentContext wins over each agent defaultContext; implicit fork needs persisted parent + leaf, else fresh. forkContext may prune forks before spawn.",
 	})),
-	async: Type.Optional(Type.Boolean({ description: "Background; default asyncByDefault. false only to block parent." })),
 	timeoutMs: Type.Optional(Type.Integer({ minimum: 1 })),
 	maxRuntimeMs: Type.Optional(Type.Integer({ minimum: 1, description: "Alias timeoutMs (same defaults)." })),
 	checkpointBeforeDeadlineMs: Type.Optional(Type.Integer({ minimum: 1, maximum: 2_147_483_647, description: "Async single-agent runs only: the runner requests that the child checkpoint and stop this many ms before the run deadline (best-effort; the deadline kill still applies)." })),
@@ -262,7 +260,7 @@ const SubagentParamProperties = {
 export const SubagentFlatParams = Type.Object(SubagentParamProperties);
 
 const { runId: _runId, maxRuntimeMs: _maxRuntimeMs, isolation: _isolation, ...ModelProperties } = SubagentParamProperties;
-const { agent: _agent, task: _task, workflow: _workflow, args: _args, async: _async, model: _model, cwd: _cwd, worktree: _worktree, output: _output, action: _action, id: _id, message: _message, ...SubagentOptionProperties } = ModelProperties;
+const { agent: _agent, task: _task, workflow: _workflow, args: _args, model: _model, cwd: _cwd, worktree: _worktree, output: _output, action: _action, id: _id, message: _message, ...SubagentOptionProperties } = ModelProperties;
 
 /** Values the model passes in `options`, checked with the same property schemas as flat callers. */
 export const SubagentOptionParams = Type.Object(SubagentOptionProperties, { additionalProperties: false });

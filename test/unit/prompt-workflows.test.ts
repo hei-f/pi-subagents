@@ -122,7 +122,7 @@ Review $1 with $ARGUMENTS
 		assert.equal(params?.skill, undefined);
 		assert.equal(params?.context, undefined);
 		assert.equal(params?.agentScope, "both");
-		assert.equal(params?.async, false);
+		assert.ok(!Object.hasOwn(params!, "async"));
 		const script = params?.workflowScript ?? "";
 		assert.match(script, /runs\.run\("prompt-1-native-run"/);
 		assert.match(script, /"agent":"reviewer"/);
@@ -164,7 +164,7 @@ Fix from {previous}: $@
 		assert.equal(params?.task, undefined);
 		assert.equal(params?.clarify, undefined);
 		assert.equal(params?.agentScope, "both");
-		assert.equal(params?.async, false);
+		assert.ok(!Object.hasOwn(params!, "async"));
 		const script = params?.workflowScript ?? "";
 		assert.match(script, /runs\.run\("prompt-1-native-analyze"/);
 		assert.match(script, /runs\.run\("prompt-2-native-fix"/);

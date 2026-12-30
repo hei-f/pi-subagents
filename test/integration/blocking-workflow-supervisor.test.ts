@@ -41,7 +41,7 @@ describe("supervisor asks in blocking workflows", { skip: !available }, () => {
 				channel.activateTransport();
 			});
 			const executor = createSubagentExecutor!({
-				pi: pi as never, state, config: {}, asyncByDefault: true, tempArtifactsDir: tempDir,
+				pi: pi as never, state, config: {}, tempArtifactsDir: tempDir,
 				getSubagentSessionRoot: () => path.join(tempDir, "sessions"), expandTilde: (value: string) => value,
 				discoverAgents: () => ({ agents: [makeAgent("worker")] }),
 			});

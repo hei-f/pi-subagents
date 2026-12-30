@@ -86,7 +86,6 @@ function createRuntime(projectDir: string, missionDir: string, schedulesDir: str
 		pi: pi as never,
 		state,
 		config,
-		asyncByDefault: false,
 		tempArtifactsDir: tempDir,
 		getSubagentSessionRoot: () => tempDir,
 		expandTilde: value => value,

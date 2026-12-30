@@ -63,7 +63,6 @@ function createExecutor(state = createState(), agents: Array<Record<string, unkn
 		pi: { events, getSessionName() { return "parent"; } } as any,
 		state,
 		config: { maxSubagentDepth: 2, control: {}, intercomBridge: {} } as any,
-		asyncByDefault: false,
 		tempArtifactsDir: os.tmpdir(),
 		getSubagentSessionRoot: (parentSessionFile) => parentSessionFile ? path.join(path.dirname(parentSessionFile), path.basename(parentSessionFile, ".jsonl")) : os.tmpdir(),
 		expandTilde: (value) => value,
@@ -130,6 +129,13 @@ async function waitFor(predicate: () => boolean, timeoutMs = 1_000): Promise<voi
 		await new Promise((resolve) => setTimeout(resolve, 25));
 	}
 	assert.equal(predicate(), true);
+}
+
+async function workflowStatus(result: Awaited<ReturnType<ReturnType<typeof createExecutor>["execute"]>>) {
+	const dir = result.details.asyncDir;
+	assert.ok(dir, text(result));
+	await waitFor(() => Boolean(readStatus(dir)?.endedAt), 15_000);
+	return readStatus(dir)!;
 }
 
 describe("nested control routing", () => {
@@ -410,7 +416,7 @@ describe("nested control routing", () => {
 			})();
 
 			const execution = Promise.resolve().then(() => executor.execute("resume", workflow
-				? { async: false, workflowScript: `return runs.run("live", { resume: "nested-live-resume", task: "continue please", output: false });` }
+				? { mission: false, workflowScript: `return runs.run("live", { resume: "nested-live-resume", task: "continue please", output: false });` }
 				: { action: "resume", id: "nested-live-resume", message: "continue please" }, new AbortController().signal, undefined, ctx(root)));
 			const [response, executed] = await Promise.allSettled([responder, execution]);
 			if (response.status === "rejected") throw response.reason;
@@ -418,7 +424,7 @@ describe("nested control routing", () => {
 			const result = executed.value;
 
 			assert.equal(result.isError, undefined);
-			assert.match(text(result), /nested resume accepted/);
+			assert.match(workflow ? JSON.stringify((await workflowStatus(result)).workflow?.value) : text(result), /nested resume accepted/);
 			assert.equal(emitted.some((event) => {
 				const payload = event.payload as { to?: unknown };
 				return payload.to === "attacker-target" || payload.to === "attacker-leaf";
@@ -436,8 +442,6 @@ describe("nested control routing", () => {
 			const refused = await executor.execute("resume", { action: "resume", id: "nested-live-options", message: "continue", timeoutMs: 60_000 }, new AbortController().signal, undefined, ctx(root));
 			assert.equal(refused.isError, true);
 			assert.equal(text(refused), "Resuming a nested run that is still running does not take options.timeoutMs: the message goes to the live run as it is. Omit it.");
-			const foreground = await executor.execute("resume", { action: "resume", id: "nested-live-options", message: "continue", async: false }, new AbortController().signal, undefined, ctx(root));
-			assert.match(text(foreground), /does not accept async: false/);
 			assert.deepEqual(readNestedControlRequests(route), []);
 		} finally {
 			fs.rmSync(root, { recursive: true, force: true });
@@ -546,12 +550,12 @@ describe("nested control routing", () => {
 
 			const result = await createExecutor(stateWithNestedRoute(route), [{ name: "worker", description: "Worker", prompt: "Do work" }])
 				.execute("resume", workflow
-					? { async: false, workflowScript: `return runs.run("stopped", { resume: "nested-stopped-resume", task: "continue", output: false });` }
+					? { mission: false, workflowScript: `return runs.run("stopped", { resume: "nested-stopped-resume", task: "continue", output: false });` }
 					: { action: "resume", id: "nested-stopped-resume", message: "continue" }, new AbortController().signal, undefined, ctx(root));
 
-			assert.equal(result.isError, true);
-			assert.match(text(result), /was stopped and cannot be resumed/);
-			assert.doesNotMatch(text(result), /session file/);
+			const error = workflow ? (await workflowStatus(result)).error : text(result);
+			assert.match(error ?? "", /was stopped and cannot be resumed/);
+			assert.doesNotMatch(error ?? "", /session file/);
 		} finally {
 			fs.rmSync(root, { recursive: true, force: true });
 		}
@@ -755,7 +759,7 @@ describe("nested control routing", () => {
 		}));
 	});
 
-	it("emits a failed completed nested event when foreground execution throws after start", async () => {
+	it("does not register a nested child when model discovery fails before background launch", async () => {
 		const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-nested-foreground-throw-"));
 		try {
 			const route = createNestedRoute("root-parent");
@@ -771,9 +775,7 @@ describe("nested control routing", () => {
 			assert.equal(result.isError, true);
 			assert.match(text(result), /model registry exploded/);
 			const registry = projectNestedEvents(route);
-			assert.equal(registry.children.length, 1);
-			assert.equal(registry.children[0]?.state, "failed");
-			assert.match(registry.children[0]?.error ?? "", /model registry exploded/);
+			assert.equal(registry.children.length, 0);
 		} finally {
 			fs.rmSync(root, { recursive: true, force: true });
 		}

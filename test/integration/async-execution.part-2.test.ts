@@ -1182,7 +1182,7 @@ syncBuiltinESMExports();
 		});
 		assert.match(singleResult.content[0]?.text ?? "", /Async: worker \[/);
 		assert.match(singleResult.content[0]?.text ?? "", /Do not run sleep timers or polling loops/);
-		assert.match(singleResult.content[0]?.text ?? "", /Use subagent_wait\(\{\}\) only/i);
+		assert.match(singleResult.content[0]?.text ?? "", /Use subagent_status/i);
 		assert.match(singleResult.content[0]?.text ?? "", /non-interactive run: Pi auto-drains current-session subagent work at agent_end/);
 		assert.equal(startedEvent(singleId).task, "[prompt redacted]");
 		assert.equal(startedEvent(singleId).goal, "[prompt redacted]");
@@ -1214,7 +1214,7 @@ syncBuiltinESMExports();
 		});
 		assert.match(parallelResult.content[0]?.text ?? "", /Async parallel:/);
 		assert.match(parallelResult.content[0]?.text ?? "", /Do not run sleep timers or polling loops/);
-		assert.match(parallelResult.content[0]?.text ?? "", /Use subagent_wait\(\{\}\) only/i);
+		assert.match(parallelResult.content[0]?.text ?? "", /Use subagent_status/i);
 		assert.equal(startedEvent(parallelId).goal, "[prompt redacted]");
 		assert.equal(startedEvent(parallelId).description, "Test agent: worker");
 		const parallelResultPath = await waitForAsyncResultFile(parallelId, 10_000);
@@ -1348,7 +1348,7 @@ syncBuiltinESMExports();
 
 		const result = await executor.execute(
 			"async-agent-acceptance-role",
-			{ agent: "worker", task: "Explore the authentication flow", async: true, clarify: false },
+			{ agent: "worker", task: "Explore the authentication flow", clarify: false },
 			new AbortController().signal,
 			undefined,
 			makeMinimalCtx(tempDir),

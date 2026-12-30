@@ -26,8 +26,8 @@ const CHILD_FIELDS = ["cwd", "model"] as const;
 const TASK_FIELDS = [...CHILD_FIELDS, "label"] as const;
 // Outer subagent-call controls that default onto every workflow child (docs/workflows.md); output gets its own advice.
 const SHARED_CHILD_CONTROLS = new Set(["worktree", "baseRef", "context", "skill", "fast", "agentScope", "outputMode", "outputSchema", "agentContract", "acceptance", "gate", "toolBudget", "toolTimeoutMs", "control"]);
-// runs.run/runs.all child fields whose outer-call form is missing or means something else (async and timeoutMs apply to the workflow).
-const SCRIPT_CHILD_FIELDS = new Set(["key", "label", "phase", "resume", "async", "timeoutMs"]);
+// runs.run/runs.all child fields whose outer-call form is missing or means something else (timeoutMs applies to the workflow).
+const SCRIPT_CHILD_FIELDS = new Set(["key", "label", "phase", "resume", "timeoutMs"]);
 
 /** Recovery advice per rejected field, so a retry keeps the caller's intent instead of dropping the field. */
 export function unsupportedChildFieldAdvice(fields: readonly string[], scripts: boolean): string {
