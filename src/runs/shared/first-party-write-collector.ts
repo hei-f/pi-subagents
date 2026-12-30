@@ -17,7 +17,7 @@ import {
   readFile,
   writeFile as fsWriteFile,
 } from "node:fs/promises";
-import { isAbsolute, resolve } from "node:path";
+import { isAbsolute, parse, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
   createWriteToolDefinition,
@@ -65,24 +65,24 @@ function hasControlCharacter(text: string): boolean {
 function visibleInputPath(value: unknown): string | undefined {
   if (typeof value !== "string" || !value || value !== value.trim())
     return undefined;
-  if (hasControlCharacter(value)) return undefined;
-  if (value.startsWith("~") || value.startsWith("//") || value.includes("\\"))
+  if (hasControlCharacter(value) || value.startsWith("~") || REDACTED_MARKER.test(value))
     return undefined;
-  if (URI_SCHEME.test(value)) return undefined;
-  if (REDACTED_MARKER.test(value)) return undefined;
+  if (process.platform === "win32") {
+    // Only a local drive may introduce a colon. Exclude UNC, streams and devices.
+    const path = value.replaceAll("\\", "/").replace(/^[A-Za-z]:(?=\/)/, "");
+    if (path.startsWith("//") || path.includes(":")) return undefined;
+    if (/(?:^|\/)(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]) *(?:[./]|$)/i.test(path))
+      return undefined;
+  } else if (value.startsWith("//") || value.includes("\\") || URI_SCHEME.test(value)) {
+    return undefined;
+  }
   return value;
 }
 
 function visibleResolvedPath(value: string): string | undefined {
-  if (!isAbsolute(value) || resolve(value) !== value || value === "/")
+  if (!isAbsolute(value) || resolve(value) !== value || value === parse(value).root)
     return undefined;
-  if (
-    hasControlCharacter(value) ||
-    value.includes("\\") ||
-    REDACTED_MARKER.test(value)
-  )
-    return undefined;
-  return value;
+  return visibleInputPath(value);
 }
 
 function hasHiddenMarker(value: unknown, depth = 0): boolean {

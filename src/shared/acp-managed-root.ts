@@ -35,8 +35,8 @@ export function consumeAcpRootStartupSignal(eligibleRootContext: boolean): boole
 	if (marker !== undefined) delete process.env[MANAGED_PARENT_PID_ENV];
 	if (readState()) return true;
 	if (!eligibleRootContext || marker === undefined) return false;
-	if (process.platform === "win32" || process.env.PI_SUBAGENT_CHILD === "1" || !isRpcHost()) return false;
-	if (!/^\d+$/.test(marker) || marker !== String(process.ppid)) return false;
+	if (process.env.PI_SUBAGENT_CHILD === "1" || !isRpcHost()) return false;
+	if (!/^[1-9]\d*$/.test(marker) || marker !== String(process.ppid)) return false;
 	(globalThis as Record<symbol, unknown>)[ROOT_SCOPE_KEY] = { enabled: true, pid: process.pid } satisfies AcpRootScope;
 	return true;
 }

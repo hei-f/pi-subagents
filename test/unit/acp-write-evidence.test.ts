@@ -59,16 +59,14 @@ function withStartupSignal<T>(fn: () => T, marker: string | undefined = String(p
 	}
 }
 
-const POSIX_RUNTIME = process.platform !== "win32";
-
 test("acp-managed-root: consumes only a strict matching ppid startup signal and keeps state in-process", t => {
 	resetScope();
 	t.after(resetScope);
 	withStartupSignal(() => {
-		assert.equal(consumeAcpRootStartupSignal(true), POSIX_RUNTIME);
+		assert.equal(consumeAcpRootStartupSignal(true), true);
 		assert.equal(process.env[ENV_NAME], undefined);
-		assert.equal(isAcpManagedRoot(), POSIX_RUNTIME);
-		if (POSIX_RUNTIME) assert.equal(consumeAcpRootStartupSignal(true), true);
+		assert.equal(isAcpManagedRoot(), true);
+		assert.equal(consumeAcpRootStartupSignal(true), true);
 	});
 	resetScope();
 	withStartupSignal(() => {
@@ -97,28 +95,7 @@ test("acp-managed-root: consumes only a strict matching ppid startup signal and 
 });
 
 test(
-	"acp-managed-root: simulated win32 consumes the marker but degrades to no managed root",
-	{ skip: !POSIX_RUNTIME },
-	t => {
-		resetScope();
-		t.after(resetScope);
-		const originalPlatform = process.platform;
-		try {
-			Object.defineProperty(process, "platform", { value: "win32" });
-			withStartupSignal(() => {
-				assert.equal(consumeAcpRootStartupSignal(true), false);
-				assert.equal(process.env[ENV_NAME], undefined);
-				assert.equal(isAcpManagedRoot(), false);
-			});
-		} finally {
-			Object.defineProperty(process, "platform", { value: originalPlatform });
-		}
-	},
-);
-
-test(
 	"acp-managed-root: launch plans add the optional collector only on local ACP-managed routes",
-	{ skip: !POSIX_RUNTIME },
 	t => {
 		resetScope();
 		t.after(resetScope);
@@ -159,35 +136,6 @@ test(
 		resetScope();
 		const unmanaged = resolvePiLaunchToolPlan({ tools: ["read", "write"] });
 		assert.equal(unmanaged.extensionArgs.includes(collectorPath), false);
-	},
-);
-
-test(
-	"acp-managed-root: win32 local launch plans omit the optional collector",
-	{ skip: !POSIX_RUNTIME },
-	t => {
-		resetScope();
-		t.after(resetScope);
-		const collectorPath = resolveRuntimeModulePath(
-			path.dirname(fileURLToPath(new URL("../../src/runs/shared/child-tool-plan.ts", import.meta.url))),
-			"first-party-write-collector",
-		);
-		const originalPlatform = process.platform;
-		try {
-			Object.defineProperty(process, "platform", { value: "win32" });
-			withStartupSignal(() => {
-				assert.equal(consumeAcpRootStartupSignal(true), false);
-				const plan = resolvePiLaunchToolPlan({
-					tools: ["read", "write"],
-					subagentOnlyExtensions: ["/tmp/user-provider.js"],
-				});
-				assert.equal(plan.configuredExtensions.includes(collectorPath), false);
-				assert.equal(plan.extensionArgs.includes(collectorPath), false);
-				assert.ok(plan.configuredExtensions.includes("/tmp/user-provider.js"));
-			});
-		} finally {
-			Object.defineProperty(process, "platform", { value: originalPlatform });
-		}
 	},
 );
 
@@ -310,6 +258,27 @@ test("first-party write collector: captures create/update evidence inside the bu
 	assert.match(String(emptyUpdate.patch), /@@ -0,0 \+1,1 @@/);
 	await tool.execute("call-unchanged", { path: "empty.txt", content: "filled\n" }, undefined, undefined, fake.ctx);
 	assert.equal(fake.entries.length, 4);
+});
+
+test("first-party write collector: local native absolute and relative paths refer to the same file", async t => {
+	const root = tempRoot(t, "pi-subagents-collector-native-");
+	const fake = createFakePi("child-native", root);
+	firstPartyWriteCollector(fake.api);
+	await fake.fire("session_start");
+	await fake.fire("agent_start");
+	const tool = fake.registered();
+	assert.ok(tool);
+	const relative = path.join("nested", "with spaces.txt");
+	const target = path.join(root, relative);
+	await tool.execute("native-create", { path: relative, content: "one\n" }, undefined, undefined, fake.ctx);
+	await tool.execute("native-update", { path: target, content: "two\n" }, undefined, undefined, fake.ctx);
+	assert.deepEqual(fake.entries.map(({ data }) => {
+		const { kind, path, resolvedPath } = data as Record<string, unknown>;
+		return [kind, path, resolvedPath];
+	}), [
+		["create", relative, target],
+		["update", target, target],
+	]);
 });
 
 test("first-party write collector: bounded patch keeps only local hunks and rejects unsafe evidence without changing write behavior", async t => {
